@@ -1,0 +1,23 @@
+请先完整阅读当前目录的 SPEC.md、AGENTS.md、ARCHITECTURE_CONTRACT.md 和 ACCEPTANCE.md。
+现在请你作为主力开发者完成第 1 阶段施工任务（纯洁净室从零实现，严禁复制外部代码）：
+
+1. 初始化现代轻量的 Vite + React（ESM / JSX，不引入笨重组件库，后续用干净的纯 CSS 变量实现）前端工程：
+   - 配置 vite.config.js 强制 base: './'；
+   - 配置 package.json：type 设为 "module"，version 设为 "0.2.0"，scripts 包含 dev、build、test（用 node --test 运行 tests/*.test.js）、check（依次运行 npm test、npm run build 和 node scripts/verify-project.mjs）；
+   - 安装项目依赖（npm install）。
+
+2. 在 src/core/ 下从零实现三大零 DOM 依赖纯函数核心引擎（全部 ESM export，确保 node --test 直接运行）：
+   - src/core/scoring.js：实现 RULES（R15: target=15, winBy=2, cap=17, sets=1；R21: target=21, winBy=2, cap=30, sets=1）、isValidScore、isGameOver、getWinner、getPoints、buildStandings、deriveAwards（MVP、铁血翻盘王、净胜分之王、黄金搭档）。严格满足 ACCEPTANCE.md 中 15 分制（14 平追 2 分、17 封顶）与 21 分制全部边界。
+   - src/core/signupParser.js：实现 parseSignUpText(rawText) 微信群接龙解析器，满足跳标题行、去编号与 emoji、识别性别标记 (女)/女/♀ 与 (男)/♂、展开 +1/+2、去尾备注、去重、最多 13 人并返回 { players, ignoredLines, warnings }。
+   - src/core/scheduler.js：实现模拟退火多目标排程引擎 generateSchedule(options)（支持双打多人转 4–13 人 1–4 场地及单打转 2–12 人、Mulberry32 可复现 seed、balance/rotation/random 三档策略、不整除人数 targetGamesPerPlayer、自适应迭代使 N=4/5/8/9/12/13 在轮换优先下多 seed 可收敛至 0 重复搭档）、computeFairness(games, players, mode) 四维公平度体检报告（dupPairs, theoreticalMinDupPairs, playCountRange, consecutiveByes, balanceScore, summaryTag）及 suggestHandicap。
+   - src/core/demoData.js：内置「高校社团周五 8 人局」免登录一键试玩示例数据（8 名高校球友、2 片场地、15 分制、已生成 0 重复搭档公平对阵且前 3 场已有精彩比分含一场 16:14 胶着局，其余场次待打，方便评委点开 3 秒直入体验）。
+
+3. 在 tests/ 下编写完备的单元测试（tests/scoring.test.js、tests/signupParser.test.js、tests/scheduler.test.js），完整覆盖 ACCEPTANCE.md 第一章全部场景与边界条件。
+
+4. 先创建一个极简可构建的首页入口（src/main.jsx、src/App.jsx、index.html 带中文标题与移动端 viewport），更新 VERSIONS.md 新增 v0.2.0 记录，运行 npm run check 确保测试、构建与 verify-project.mjs 全部零红灯通过！
+
+5. 最后，请使用你的 Qoder Sites 工具链，为本目录创建一个名为 "羽球局主 CourtFlow"（slug: courtflow）的站点草稿（prepare_site），并明确探测一次 ensure_backend（capabilities: ["database", "functions"], databaseAccessModel: "function_backend"）以核实本账号是否能成功开通全栈数据库与 Server Functions 后端能力（已获得我的明确授权执行 prepare_site 与 ensure_backend）。
+完成后请清晰汇报：
+- 所有单测通过数量与执行结果；
+- Qoder Sites 的 siteId / projectId；
+- ensure_backend 的完整返回结果（是否成功开通 database 和 functions，若成功请说明 Functions 的官方目录/SDK 写法要求，若受限请给出具体报错信息）。

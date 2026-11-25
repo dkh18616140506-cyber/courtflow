@@ -1,0 +1,9 @@
+# Step 00 · Qoder CN CLI 与 Sites 环境核验记录
+时间：2026-11-26 00:29
+CLI 版本：qoderclicn 1.1.98
+登录方式：browser (local auth verified)
+账号昵称：nick7900786466
+可用旗舰模型：Auto, Fast, Qwen4-Max, DeepSeek-V4-Pro, GLM-5.4, Kimi-K3.1-Pro 等
+Qoder Sites 通道：prod (https://gateway.qoder.com.cn)
+当前已有站点：0 个
+已核查支持操作：prepare_site, publish_site, update_access_policy, ensure_backend (database/functions/storage/qoder), create_database_migration, apply_database_migration, get_database_schema, get_function_logs

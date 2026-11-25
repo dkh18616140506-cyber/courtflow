@@ -1,0 +1,6 @@
+{
+  "siteId": "01a2139a-3004-7062-8ca8-66d93a8b2d35",
+  "requestId": "83ee2a86-34f2-48e5-81fa-d7fdb4dbfe8b",
+  "capabilities": ["database", "functions"],
+  "databaseAccessModel": "function_backend"
+}

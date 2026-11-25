@@ -1,0 +1,9 @@
+{
+  "actionId": "e0363b8c-6209-4502-975e-f8bb96e1af8a",
+  "projectRoot": "<项目目录>",
+  "webDirectory": "dist",
+  "createNewSite": true,
+  "displayName": "羽球局主 CourtFlow",
+  "slug": "courtflow",
+  "spa": false
+}

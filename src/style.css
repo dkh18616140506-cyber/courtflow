@@ -1,0 +1,22 @@
+:root {
+  font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: #1f2937;
+  background: #f6f8fa;
+  font-synthesis: none;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; }
+.app-shell { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+.welcome-card { width: min(100%, 560px); padding: clamp(28px, 7vw, 52px); border: 1px solid #e5e7eb; border-radius: 28px; background: #fff; box-shadow: 0 20px 60px rgb(31 41 55 / 8%); }
+.eyebrow { color: #319784; font-size: 12px; font-weight: 700; letter-spacing: .12em; }
+h1 { margin: 16px 0 12px; font-size: clamp(40px, 10vw, 64px); line-height: 1.1; }
+p { margin: 0; color: #6b7280; line-height: 1.8; }
+.status-pill { margin-top: 28px; padding: 12px 16px; border-radius: 14px; color: #237765; background: #e8f7f4; font-size: 14px; }
+
+@media (prefers-color-scheme: dark) {
+  :root { color: #e5e7eb; background: #0f172a; }
+  .welcome-card { border-color: #334155; background: #1e293b; }
+  p { color: #a7b1c2; }
+  .status-pill { color: #8de2d2; background: #153d3a; }
+}
