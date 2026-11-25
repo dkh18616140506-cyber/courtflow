@@ -1,0 +1,53 @@
+# Stage 4 · CourtFlow v1.0.1 精准修复与终极上线施工单（交给 Qoder 一次收口）
+
+> 用途：补充 Qoder Credits（或用队员大学生认证 300 元代金券免费开通 Qoder CN Pro）后，直接把本文件交给 Qoder 执行，一轮即可把公网浏览器实测 + 高危代码审查发现的全部阻断与体验瑕疵 100% 清零，升级至 `v1.0.1` 并更新发布到同一公网站点 `https://courtflow-uzm5nb9qlrf.qoder.zone`。
+
+请阅读当前项目代码并严格按以下清单执行最小改动修复、补充防回归单测、升级至 `v1.0.1` 并重新部署到 Qoder Sites：
+
+## 一、P0 必须修复（公网实测与高危审查阻断项）
+
+1. **修复真实浏览器 `this.fetch` 触发 `Illegal invocation` 导致云端房零请求降级（最高优！）**：
+   - 位置：`src/store/roomRepository.js:370, 380`
+   - 原因：直接将 `globalThis.fetch` 赋给 `this.fetch` 后以方法调用，真实浏览器抛出 `TypeError: Failed to execute 'fetch' on 'Window': Illegal invocation`，导致建房/入房全部 0 请求静默降级本地。
+   - 修复：统一通过封装函数 `(...args) => fetchImpl(...args)` 调用（不改变 `this` 绑定），并在 `tests/store.test.js` 增加绑定检查单测（模拟 `if (this !== globalThis) throw new TypeError('Illegal invocation')` 防回归）。
+
+2. **彻底避让 Qoder Sites 注入的右下角 `Made with Qoder` 悬浮角标（解决 4 处移动端遮挡！）**：
+   - 位置：`src/style.css`、`src/App.jsx`、`src/ui/ScoringModal.jsx`、`src/ui/PosterModal.jsx`
+   - 实测问题：公网移动端（360/390/430px）右下角平台角标（约 140×36px，位于视口底部右侧）遮挡了：①底部导航栏「排名」「记录」文字；②执裁台「B 队到 15」；③2 秒倒计时条「点此撤销」；④战报弹窗「复制文字战报发微信群」。同时桌面端（1280px）底栏下方留有 24px 透明缝导致内容从底栏下方漏字。
+   - 修复：
+     a) 底部主导航栏贴底实心背板（消除桌面端 24px 漏字缝），同时把 Tab 图标与文字内容整体上抬（如 `padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 56px)` 或将高频交互区上移至 `bottom >= 58px`），确保 `Made with Qoder` 落在底栏纯白/纯深色安全垫高区内、零像素触碰任何 Tab 文字或图标；
+     b) 执裁台弹窗底部与战报弹窗底部同样增加 `padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 60px)`，且把 2 秒自动落库倒计时条的「点此撤销」按钮放在**左侧或居中醒目位置**，绝不放在右下角；
+     c) 把「复制文字战报发微信群」精简为「复制文字战报」（防 390px 下拆词 `发微/信群`）。
+
+3. **修复删除报名球员后建云房 400 卡死与残留半成品房间**：
+   - 位置：`src/App.jsx:308-326, 470`、`functions/handler.js:124, 305`
+   - 原因：删除某球员后 `levels` 状态仍残留该球员 ID，建云房后提交 `PUT /levels` 被后端拒绝，导致停在半成品房间。
+   - 修复：建房提交前按当前 `players` ID 白名单严格裁剪 `levels`；后端保存 levels 时同样校验清晰错误提示；补回归单测。
+
+4. **修复公开战况泄露裁判写权限（禁止以公开的 `refereeClientId` 充当写凭据）**：
+   - 位置：`functions/handler.js:82, 358, 376, 393, 422`、`src/store/roomRepository.js`
+   - 修复：服务端在 `claim` 成功时单独签发一次性私有 `refereeToken`（仅返回给认领者并存其本机，数据库只存哈希或私有字段绝不在公开读房响应返回），公开 `GET /rooms/:code` 只返回 `refereeName` 和 `hasReferee: boolean`（不再暴露可用于冒充的 `refereeClientId`）；`release`/`score`/`undo` 必须校验 `x-referee-token` 或房主 `x-owner-token`。
+
+5. **修复状态机与数据防丢 6 项硬伤**：
+   - **已完赛场次保护**：`status === 'finished'` 的场次禁止普通认领或覆盖交分（必须先显式 `undo` 撤销完赛后才可重新打分）；
+   - **重排原子性与防旧草稿串写**：每次重排生成带 `scheduleSeed`/序号的唯一 `matchId`（不复用旧 ID）；重排前先校验房间版本号再更新，且若插入新场次失败不破坏旧赛程；
+   - **离线暂存交分复网重放**：云端房间在弱网暂存本地操作时记入待同步队列（`pendingMutations`），恢复网络读取前先按队列重放提交或明确合并提示，绝不静默用云端旧态覆盖本地已打完的比分；
+   - **刷新保留进行中比分 & 撤销回退上一步**：执裁台点到 `10:8` 时自动把草稿比分暂存到本机存储，关闭重开或刷新不丢；2 秒自动落库期间点「点此撤销」回退到触发终局前的上一分（如 `14:13`）而非直接清零 `0:0`；
+   - **本机 JSON 导出脱敏 & 同号不盲覆**：默认「导出球局快照」绝不包含明文 `levels` 与 `ownerToken`（如需房主交接则单独显式勾选提示）；导入快照或把只读分享存为本机时，若本机已有同房间号球局，自动分配新本机编号不覆盖原局；分享只读态直接禁用执裁台写入口；
+   - **双标签页合并与禁用存储防白屏**：本机写入前先从 `localStorage` 重新读取最新 state 做按房间合并；`App.jsx` 初始化读取 `localStorage` 全部包裹安全 `try/catch` 回退内存，禁用存储时绝不白屏。
+
+6. **修复排程引擎边界与计分规则边界**：
+   - 位置：`src/core/scheduler.js`、`functions/core/scheduler.js`、`functions/handler.js:173, 260, 286`
+   - 修复：① 对 `targetGamesPerPlayer` 加硬上限校验（如双打单人 ≤ 20 场、总场次 ≤ 60 场）防卡死或超时；② 针对实测反例（双打 12 人、1 场地、势均力敌、seed=3、target=7、等级 `[4,2,9,7,3,1,8,6,2,9,7,5]`）增加退火后置硬修复步骤，保证合法场景下 `playCountRange <= 1` 强制成立并加进 `tests/scheduler.test.js` 回归测试；③ 已有完赛场次时禁止修改计分规则（或按每场记录的 `rule` 计分，防 15 分改 21 分导致已完赛积分变 0）；④ 对 `N <= 3` 极小人数关闭个人可反推的逐场让分或仅在 `N >= 4` 展示均衡分。
+
+## 二、视觉抛光（4 处小细节一并打磨）
+1. 390px 屏下「高校社团周五 8 人局」略调字号或留白避免末尾「局」字孤字折行；计分规则胶囊改为 `15分制 · 14平追2 · 17封顶` 并给短词加 `white-space: nowrap` 避免 `14平/追2` 拆断；
+2. 四维公平度体检仪极差为 0 时直接显示 `0 场`（替代 `≤ 0 场`）；
+3. 深色模式下排程策略选中态改用柔和深青高亮配浅字（消除亮灰底突兀感）；
+4. 底部 4 Tab 的单字图标「建/对/排/记」升级为 4 枚简洁统一的 20×20 线条 SVG 图标。
+
+## 三、自检、发布与线上实测
+1. 保持 `src/core/` 与 `functions/core/` 逐字节一致，同步更新 `package.json`、`VERSIONS.md`、`functions/handler.js` 版本至 `1.0.1`；
+2. 运行 `npm run check` 确保全部旧单测 + 新增回归测试 100% 全绿、零红灯；
+3. 调用 `prepare_site` + `publish_site` 更新上线至 `https://courtflow-uzm5nb9qlrf.qoder.zone`，并在真实公网验证：① 浏览器建云端房发出真实 `POST /functions/v1/app/rooms` 返回 201 且跨标签页 4 位码同步成功；② 390px 公网真机截图确认 `Made with Qoder` 角标零遮挡任何按钮！
+4. 将验证结果写入 `evidence/step04_result.json` 并用 `/export` 导出会话至 `evidence/step04_fix_session.md`。
