@@ -1,0 +1,112 @@
+{
+  "version": "1.0.0",
+  "baseUrl": "http://127.0.0.1:4173/",
+  "checks": {
+    "home": {
+      "title": "羽球局主 · CourtFlow",
+      "logo": true,
+      "tabs": [
+        "建建局",
+        "对对阵",
+        "排排名",
+        "记记录"
+      ],
+      "externalImages": 0
+    },
+    "demo": {
+      "matches": 14,
+      "finished": 3,
+      "room": "0008",
+      "avatars": 56
+    },
+    "countdownCancel": true,
+    "autoSubmit": {
+      "finalScore": "15:13",
+      "finishedMatches": 4
+    },
+    "rankings": {
+      "rows": 8,
+      "awards": [
+        "周宁",
+        "林羽",
+        "周宁",
+        "陈晨 × 周宁"
+      ],
+      "finishedLabel": "4 场已完赛"
+    },
+    "poster": {
+      "width": 720,
+      "height": 1448,
+      "nonEmpty": true,
+      "download": "CourtFlow-0008-战报.png",
+      "textReportCopied": true
+    },
+    "shareUrlCreated": true,
+    "jsonExport": {
+      "file": "CourtFlow-0008-球局快照.json",
+      "ownerHandoffPreserved": true
+    },
+    "shareReadOnly": true,
+    "shareSavedToLocal": true,
+    "reschedule": {
+      "balancePresetActive": true,
+      "finishedAfterConfirmedReset": 0
+    },
+    "undoFinished": true,
+    "themeAndRefreshPersistence": true,
+    "localCreateFromSignup": {
+      "players": 9,
+      "matches": 18
+    },
+    "jsonImport": {
+      "restoredRoom": "0008",
+      "restoredFinishedMatches": 4
+    },
+    "runtimeErrors": [],
+    "consoleErrors": []
+  },
+  "viewports": {
+    "360": {
+      "viewport": 360,
+      "documentWidth": 345,
+      "bodyWidth": 345,
+      "shellWidth": 345,
+      "mainBottomPadding": 150,
+      "navBottomPadding": 28
+    },
+    "390": {
+      "viewport": 390,
+      "documentWidth": 375,
+      "bodyWidth": 375,
+      "shellWidth": 375,
+      "mainBottomPadding": 150,
+      "navBottomPadding": 28
+    },
+    "430": {
+      "viewport": 430,
+      "documentWidth": 415,
+      "bodyWidth": 415,
+      "shellWidth": 415,
+      "mainBottomPadding": 150,
+      "navBottomPadding": 28
+    },
+    "1280": {
+      "viewport": 1280,
+      "documentWidth": 1265,
+      "bodyWidth": 1265,
+      "shellWidth": 520,
+      "mainBottomPadding": 150,
+      "navBottomPadding": 28
+    }
+  },
+  "screenshots": [
+    "01-home-390.png",
+    "02-demo-matches-390.png",
+    "03-score-countdown-390.png",
+    "04-poster-390.png",
+    "05-matches-360.png",
+    "06-dark-390.png"
+  ],
+  "ok": true,
+  "completedAt": "2026-11-25T18:00:11.135Z"
+}

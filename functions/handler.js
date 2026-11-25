@@ -6,7 +6,7 @@ const CLIENT_ID = /^[A-Za-z0-9_-]{8,80}$/;
 const MUTATION_ID = /^[A-Za-z0-9_-]{8,100}$/;
 const MODES = new Set(['doubles', 'singles']);
 const PRESETS = new Set(['balance', 'rotation', 'random']);
-const VERSION = '0.3.0';
+const VERSION = '1.0.0';
 
 function json(data, status = 200) {
   return Response.json(data, { status });
@@ -312,7 +312,7 @@ export function createHandler({ db, BackendError }) {
     const room = await roomRow(code);
     const levels = cleanLevels(body.levels, room.players);
     if (!levels) fail('invalid_levels', 400);
-    unwrap(await db.from('room_secrets').update({ levels }).eq('room_code', code).select('*').limit(1));
+    unwrap(await db.from('room_secrets').update({ levels }).eq('room_code', code));
     return json({ levels });
   }
 

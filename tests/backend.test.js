@@ -52,11 +52,11 @@ function assertNoSecrets(value) {
   assert.equal(serialized.includes('owner_token_hash'), false);
 }
 
-test('health 真正查询数据库并返回 0.3.0 云端状态', async () => {
+test('health 真正查询数据库并返回 1.0.0 云端状态', async () => {
   const { call } = setup();
   const response = await call('/health');
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ok: true, mode: 'cloud', version: '0.3.0', dbReady: true });
+  assert.deepEqual(await response.json(), { ok: true, mode: 'cloud', version: '1.0.0', dbReady: true });
 });
 
 test('建房生成 4 位码与一次性 ownerToken，公共读房不泄露机密', async () => {

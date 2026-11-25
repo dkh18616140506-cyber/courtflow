@@ -235,6 +235,10 @@ export class LocalFirstRoomRepository {
       updatedAt: new Date().toISOString(),
     }));
     snapshot.room.fairness = generated.fairness;
+    snapshot.room.preset = options.preset ?? snapshot.room.preset;
+    snapshot.room.scheduleSeed = options.seed ?? snapshot.room.scheduleSeed;
+    snapshot.room.mode = options.mode ?? snapshot.room.mode;
+    snapshot.room.courts = options.courts ?? snapshot.room.courts;
     snapshot.room.status = 'active';
     snapshot.room.version += 1;
     snapshot.room.updatedAt = new Date().toISOString();
@@ -407,19 +411,38 @@ export class QoderSitesRoomRepository {
     }
   }
 
+  cacheCloudState(code, state, ownerToken) {
+    const cached = this.fallback.state.rooms[code];
+    this.fallback.importSnapshot({
+      ...state,
+      levels: cached?.levels ?? Object.fromEntries(state.room.players.map((player) => [player.id, 5])),
+      ownerToken: ownerToken ?? cached?.ownerToken,
+    });
+    return { ...state, mode: 'cloud' };
+  }
+
   createRoom(config) {
     return this.cloudOrLocal(
       async () => {
         const created = await this.request('/rooms', { method: 'POST', body: config });
-        this.fallback.importSnapshot({ ...created, ownerToken: created.ownerToken });
-        return { ...created, mode: 'cloud' };
+        return this.cacheCloudState(created.roomCode, created, created.ownerToken);
       },
       () => this.fallback.createRoom(config),
     );
   }
 
-  joinRoom(code) { return this.cloudOrLocal(() => this.request(`/rooms/${code}/join`, { method: 'POST', body: {} }), () => this.fallback.joinRoom(code)); }
-  getRoom(code) { return this.cloudOrLocal(() => this.request(`/rooms/${code}`), () => this.fallback.getRoom(code)); }
+  joinRoom(code) {
+    return this.cloudOrLocal(
+      async () => this.cacheCloudState(code, await this.request(`/rooms/${code}/join`, { method: 'POST', body: {} })),
+      () => this.fallback.joinRoom(code),
+    );
+  }
+  getRoom(code) {
+    return this.cloudOrLocal(
+      async () => this.cacheCloudState(code, await this.request(`/rooms/${code}`)),
+      () => this.fallback.getRoom(code),
+    );
+  }
   updateConfig(code, patch, token) { return this.cloudOrLocal(() => this.request(`/rooms/${code}/config`, { method: 'PUT', body: patch, ownerToken: token }), () => this.fallback.updateConfig(code, patch, token)); }
   getLevels(code, token) { return this.cloudOrLocal(() => this.request(`/rooms/${code}/levels`, { ownerToken: token }), () => this.fallback.getLevels(code, token)); }
   saveLevels(code, levels, token) { return this.cloudOrLocal(() => this.request(`/rooms/${code}/levels`, { method: 'PUT', body: { levels }, ownerToken: token }), () => this.fallback.saveLevels(code, levels, token)); }

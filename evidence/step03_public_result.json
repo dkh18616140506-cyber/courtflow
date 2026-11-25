@@ -1,0 +1,31 @@
+{
+  "checkedAt": "2026-11-25T18:21:59.673Z",
+  "frontend": {
+    "httpStatus": 200,
+    "titleMatched": true,
+    "relativeAssets": true
+  },
+  "health": {
+    "httpStatus": 200,
+    "response": {
+      "ok": true,
+      "mode": "cloud",
+      "version": "1.0.0",
+      "dbReady": true
+    }
+  },
+  "createRoom": {
+    "httpStatus": 201,
+    "roomCode": "8712",
+    "players": 4
+  },
+  "readRoom": {
+    "httpStatus": 200,
+    "roomCode": "8712",
+    "players": 4,
+    "standings": 4
+  },
+  "publicReadHasLevels": false,
+  "publicReadHasOwnerTokenHash": false,
+  "passed": true
+}

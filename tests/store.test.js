@@ -102,6 +102,37 @@ test('云端 4xx 原样返回，不降级掩盖权限或版本冲突', async () 
   await assert.rejects(repository.getRoom('1234'), (error) => error.status === 409 && error.message === 'version_conflict');
 });
 
+test('球友入房与轮询成功即缓存公开战况，随后断网可本地继续', async () => {
+  const { repository: fallback, roomCode } = localSetup();
+  const publicState = fallback.getRoom(roomCode);
+  let online = true;
+  const repository = new QoderSitesRoomRepository({
+    fetchImpl: async () => {
+      if (!online) throw new TypeError('network offline');
+      return Response.json(publicState);
+    },
+    fallback,
+  });
+  const joined = await repository.joinRoom(roomCode);
+  assert.equal(joined.mode, 'cloud');
+  const cachedOwnerToken = fallback.state.rooms[roomCode].ownerToken;
+  await repository.getRoom(roomCode);
+  assert.equal(fallback.state.rooms[roomCode].ownerToken, cachedOwnerToken);
+  online = false;
+  const offline = await repository.getRoom(roomCode);
+  assert.equal(offline.mode, 'local');
+  assert.equal(offline.matches.length, 14);
+  const match = offline.matches[0];
+  const claimed = await repository.claimMatch(roomCode, match.id, { clientId: 'guest-client', nickname: '球友' });
+  assert.equal(claimed.match.refereeClientId, 'guest-client');
+  const scored = await repository.submitScore(roomCode, match.id, {
+    clientId: 'guest-client', expectedVersion: 2, scoreA: 15, scoreB: 13, clientMutationId: 'guest-offline-score',
+  });
+  assert.equal(scored.mode, 'local');
+  assert.equal(scored.matches[0].status, 'finished');
+  assert.match(scored.notice, /云端暂时不可用/);
+});
+
 test('云端网络故障自动使用本机房间并返回非阻塞人话提示', async () => {
   const { repository: fallback, roomCode } = localSetup();
   const repository = new QoderSitesRoomRepository({
