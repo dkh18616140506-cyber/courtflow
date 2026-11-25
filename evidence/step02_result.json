@@ -1,0 +1,58 @@
+{
+  "phase": "step02",
+  "version": "0.3.0",
+  "localVerification": {
+    "command": "npm run check",
+    "tests": 41,
+    "passed": 41,
+    "failed": 0,
+    "build": "passed",
+    "projectChecksPassed": 12,
+    "projectCheckFailures": 0
+  },
+  "database": {
+    "status": "ready",
+    "model": "function_backend",
+    "tables": [
+      { "name": "rooms", "columns": 12, "indexes": 1 },
+      { "name": "room_secrets", "columns": 3, "indexes": 1 },
+      { "name": "matches", "columns": 16, "indexes": 2 }
+    ],
+    "anonymousPublicPolicies": false
+  },
+  "publication": {
+    "url": "https://courtflow-uzm5nb9qlrf.qoder.zone",
+    "published": true,
+    "accessMode": "public",
+    "actionId": "4c178e63-feaf-4399-9dd7-ae9e6d681924",
+    "publishOperationId": "01a213ba-a4da-7c15-bd78-3b60d00fa983",
+    "frontendHttpStatus": 200
+  },
+  "publicRuntime": {
+    "health": {
+      "httpStatus": 200,
+      "response": { "ok": true, "mode": "cloud", "version": "0.3.0", "dbReady": true }
+    },
+    "createRoom": {
+      "httpStatus": 201,
+      "roomCode": "0763",
+      "title": "公网链路实测",
+      "players": 4,
+      "matches": 0
+    },
+    "readRoom": {
+      "httpStatus": 200,
+      "roomCode": "0763",
+      "players": 4,
+      "matches": 0,
+      "standings": 4
+    },
+    "publicReadHasLevels": false,
+    "publicReadHasOwnerTokenHash": false,
+    "passed": true
+  },
+  "fixDuringRuntimeAcceptance": {
+    "issue": "Initial deployed create-room request returned internal_error because the handler used maybeSingle(), while the Function Backend contract uses array results with limit(1).",
+    "fix": "Converted all single-row database operations to array results with limit(1), removed maybeSingle support from the mock to prevent regressions, reran all checks, prepared and published a new action, then repeated the real public requests successfully."
+  }
+}

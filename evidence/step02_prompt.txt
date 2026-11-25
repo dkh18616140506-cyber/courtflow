@@ -1,0 +1,40 @@
+请继续在同一项目中完成第 2 阶段施工任务（Qoder Sites 全栈数据库建表 + Deno Server Function 后端 + 前端统一仓储/降级层 + 首次公网发布实测）。严格依据 SPEC.md、ARCHITECTURE_CONTRACT.md 和 ACCEPTANCE.md：
+
+1. 数据库建表迁移（已获明确授权执行 create_database_migration 与 apply_database_migration）：
+   - 先调用 get_database_schema 获取当前 schemaRef；
+   - 设计并应用严格规范的数据库迁移，创建三张核心表：
+     a) rooms（room_code 主键/唯一 4 位数字码、title、mode、courts、score_rule JSONB、preset、status、schedule_seed、version、players JSONB、fairness JSONB、updated_at）；
+     b) room_secrets（room_code 主键、owner_token_hash、levels JSONB —— 严格机密表，仅服务端 Function 可读写，绝不配置匿名公开访问策略）；
+     c) matches（id 主键、room_code 索引、round、court、team_a JSONB、team_b JSONB、suggested_handicap、status、referee_client_id、referee_name、score_a、score_b、winner、version、last_mutation_id、updated_at）。
+   - 迁移完成后再次调用 get_database_schema 验证表结构就绪并获取最新 schemaRef。
+
+2. 实现自包含 Deno Server Function（目录 functions/）：
+   - 重要：prepare_site 仅打包 functions/ 目录，因此 functions/ 内严禁跨出目录 import ../src/...！请把函数所需的纯逻辑（或镜像核心模块）放在 functions/core/ 下（相对导入必须带 .js/.ts 扩展名，零外部 npm 依赖），并在 tests/ 下增加一致性测试确保 functions/core/ 与 src/core/ 计分/排程行为完全一致！
+   - 把 HTTP 路由逻辑抽离为可注入数据库客户端的纯处理器模块（如 functions/handler.js），由 functions/index.ts 组装官方 SDK（import { createDatabaseClient, createSiteContext, errorResponse, BackendError } from './_qoder/backend.mjs'，绝不在源码中创建 _qoder 目录）并通过 Deno.serve(...) 暴露服务；
+   - 路径解析须同时兼容 /functions/v1/app/<route> 与 /<route>；因评委与球友免登录使用，业务接口不要调用 requireUser() 拦匿名访客，改为用服务端生成的 ownerToken（SHA-256 存于 room_secrets）校验房主权限、用 clientId 校验裁判锁；
+   - 实现完整接口：
+     * GET /health（检测数据库连通性，返回 { ok: true, mode: 'cloud', version: '0.3.0', dbReady: true }）
+     * POST /rooms（创建房间，生成 4 位房间号、返回一次性 ownerToken 及公开 room/matches/standings）
+     * GET /rooms/:code（读取公开房间态 + matches + standings + awards，严格保证响应中绝不出现 levels 或 ownerTokenHash）
+     * POST /rooms/:code/join（球友免登录加入房间）
+     * PUT /rooms/:code/config（房主校验 x-owner-token 更新名单/赛制/场地/规则/策略）
+     * GET & PUT /rooms/:code/levels（仅房主校验 x-owner-token 读写 room_secrets.levels，非房主返回 403）
+     * POST /rooms/:code/schedule（房主校验 x-owner-token 在服务端读 levels 跑排程并写入 matches 与 fairness，返回公开态不含 levels）
+     * POST /rooms/:code/matches/:matchId/claim（乐观锁认领裁判，已被他人锁定返回 409，房主可接管）
+     * POST /rooms/:code/matches/:matchId/release（裁判本人或房主释放裁判）
+     * POST /rooms/:code/matches/:matchId/score（裁判或房主交分；服务端校验 isValidScore/isGameOver；按 clientMutationId 幂等防连点；version 冲突返回 409）
+     * POST /rooms/:code/matches/:matchId/undo（撤销刚落库的终局比分）
+
+3. 实现前端统一仓储与优雅降级层（src/store/roomRepository.js）：
+   - 实现 QoderSitesRoomRepository（调用同源 /functions/v1/app/...，支持轮询同步与自动退避，弱网/故障自动暂存本机并返回降级提示）
+   - 实现 LocalFirstRoomRepository（专供首屏免登录示例局 0ms 本地运行，以及断网/本地模式持久化 localStorage、URL Hash 只读战况分享编解码、JSON 快照导入导出）
+   - 编写 tests/backend.test.js（基于 mock db 测试全部接口、403 机密防泄、409 并发抢锁、幂等交分、非法比分 400、撤销与 parity 一致性）与 tests/store.test.js（测试本地持久化、快照导入导出与 URL 分享编解码）。
+
+4. 将 package.json 与 VERSIONS.md 同步更新至 v0.3.0，运行 npm run check 全部通过（零失败、零红灯）。
+
+5. 正式公网发布与全栈端到端实测（已获明确授权执行 prepare_site、publish_site 及 update_access_policy confirmPublic=true）：
+   - 调用 prepare_site（传入 projectId、webDirectory: "dist"、functionDirectory: "functions"、databaseAccess: "read_write"、最新 schemaRef、spa: true）等待就绪；
+   - 调用 publish_site 正式上线；
+   - 调用 update_access_policy 将公开共享设为任何人可访问（confirmPublic: true）；
+   - 使用实际公网 URL 实测 GET <url>/functions/v1/app/health 与完整一次 POST /rooms → GET /rooms/:code → 校验无 levels 泄露的真实线上请求（测试后可不污染示例数据或清理测试房）；
+   - 把最终公网访问地址（https://*.qoder.zone）、数据库表状态、所有单测通过数、以及真实公网 /health 和建房/读房实测结果完整汇报给我！

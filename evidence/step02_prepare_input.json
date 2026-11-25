@@ -1,0 +1,10 @@
+{
+  "actionId": "4c178e63-feaf-4399-9dd7-ae9e6d681924",
+  "projectRoot": "<项目目录>",
+  "webDirectory": "dist",
+  "projectId": "01a2139a-3000-77fe-9968-bcc472d429e9",
+  "spa": true,
+  "functionDirectory": "functions",
+  "databaseAccess": "read_write",
+  "schemaRef": "<已省略>"
+}
