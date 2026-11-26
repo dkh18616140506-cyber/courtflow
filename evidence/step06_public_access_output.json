@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "result": {
+    "policy": {
+      "mode": "public",
+      "include_project_members": false,
+      "rule_count": "0",
+      "auth_integration_status": "not_required"
+    },
+    "targets": [],
+    "pages": {
+      "next_page": 0,
+      "total_size": 0
+    }
+  }
+}

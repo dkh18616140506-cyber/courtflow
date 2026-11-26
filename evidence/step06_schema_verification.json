@@ -1,0 +1,12 @@
+{
+  "databaseReady": true,
+  "tablesPresent": ["rooms", "room_secrets", "matches"],
+  "tableCount": 3,
+  "anonymousPublicReadWritePolicies": false,
+  "accessPolicyEvidence": "The validated migration contains only authenticated function_backend policies for all three tables; accessPolicies input was an empty array.",
+  "schemaRef": "<已省略>",
+  "notes": [
+    "The post-migration catalog was refreshed after it remained stale.",
+    "Two optional rooms detail reads returned sites_unavailable; the full catalog still confirms rooms with 12 columns and 1 index."
+  ]
+}

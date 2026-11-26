@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "result": {
+    "migration": {
+      "migration_id": "01a2183d-fd86-747f-9dd3-e3a9aa272743",
+      "site_id": "01a21837-7a55-7999-b1ca-0ac92ee119c0",
+      "client_migration_id": "580bf0d3-ae46-432c-8778-12a16265328b",
+      "display_name": "Initialize CourtFlow rooms, secrets and matches",
+      "state": "validated",
+      "changes": [
+        {
+          "kind": "create_table",
+          "table": "rooms",
+          "object": "",
+          "columns": ["room_code", "title", "mode", "courts", "score_rule", "preset", "status", "schedule_seed", "version", "players", "fairness", "updated_at"]
+        },
+        {
+          "kind": "create_table",
+          "table": "room_secrets",
+          "object": "",
+          "columns": ["room_code", "owner_token_hash", "levels"]
+        },
+        {
+          "kind": "create_table",
+          "table": "matches",
+          "object": "",
+          "columns": ["id", "room_code", "round", "court", "team_a", "team_b", "suggested_handicap", "status", "referee_client_id", "referee_name", "score_a", "score_b", "winner", "version", "last_mutation_id", "updated_at"]
+        },
+        {
+          "kind": "create_index",
+          "table": "matches",
+          "object": "matches_room_code_idx",
+          "columns": ["room_code"]
+        }
+      ],
+      "apply_operation_id": "",
+      "last_error_code": "",
+      "access_policies": [
+        {
+          "table": "matches",
+          "principal": "authenticated",
+          "actions": ["select", "insert", "update", "delete"],
+          "template": "function_backend",
+          "owner_column": ""
+        },
+        {
+          "table": "room_secrets",
+          "principal": "authenticated",
+          "actions": ["select", "insert", "update", "delete"],
+          "template": "function_backend",
+          "owner_column": ""
+        },
+        {
+          "table": "rooms",
+          "principal": "authenticated",
+          "actions": ["select", "insert", "update", "delete"],
+          "template": "function_backend",
+          "owner_column": ""
+        }
+      ]
+    },
+    "planRef": "<已省略>"
+  }
+}

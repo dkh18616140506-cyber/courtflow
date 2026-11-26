@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "result": {
+    "database": {
+      "status": "ready",
+      "observed_at": "2026-11-26T14:27:53.538354Z",
+      "stale": false,
+      "last_operation_id": "01a21841-75dd-79ae-9da6-13679c645dd2"
+    },
+    "schemaRef": "<已省略>",
+    "tables": [
+      {
+        "name": "matches",
+        "column_count": 16,
+        "index_count": 2
+      },
+      {
+        "name": "room_secrets",
+        "column_count": 3,
+        "index_count": 1
+      },
+      {
+        "name": "rooms",
+        "column_count": 12,
+        "index_count": 1
+      }
+    ],
+    "pages": {
+      "next_page": 0,
+      "total_size": 3
+    }
+  }
+}

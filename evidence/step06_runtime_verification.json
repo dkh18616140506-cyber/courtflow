@@ -1,0 +1,21 @@
+{
+  "health": {
+    "url": "https://courtflow-c9b2fz63e3p.qoder.zone/functions/v1/app/health",
+    "httpStatus": 200,
+    "rawBody": "{\"ok\":true,\"mode\":\"cloud\",\"version\":\"1.0.1\",\"dbReady\":true}",
+    "body": {
+      "ok": true,
+      "mode": "cloud",
+      "version": "1.0.1",
+      "dbReady": true
+    }
+  },
+  "homepage": {
+    "url": "https://courtflow-c9b2fz63e3p.qoder.zone/",
+    "httpStatus": 200,
+    "initialCurlAttempt": "TLS handshake failed with curl error 35 and HTTP_STATUS:000",
+    "nodeFetchAttempt": "ECONNRESET before secure TLS connection was established",
+    "finalCurlAttempt": "HTTP_STATUS:200"
+  },
+  "businessDataWritten": false
+}

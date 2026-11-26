@@ -1,0 +1,10 @@
+{
+  "input": {
+    "actionId": "ba78c5a9-5913-4b64-a02f-4b3b2f018a55"
+  },
+  "output": {
+    "schemaVersion": 1,
+    "ok": false,
+    "error": "sites_unavailable"
+  }
+}

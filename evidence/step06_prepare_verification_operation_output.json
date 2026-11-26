@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "result": {
+    "operation": {
+      "operation_id": "01a21848-467d-7c37-8345-43001fae867c",
+      "state": "succeeded",
+      "committed": false,
+      "last_error_code": ""
+    },
+    "steps": [
+      {
+        "sequence": "1",
+        "phase": "verify_artifact",
+        "level": "info",
+        "message_code": "artifact_verified"
+      }
+    ],
+    "next_after_sequence": "1",
+    "terminal": true,
+    "retryAfterMs": null,
+    "nextAction": "Read the affected resource and complete runtime acceptance."
+  }
+}

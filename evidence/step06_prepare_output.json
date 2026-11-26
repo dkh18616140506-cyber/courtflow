@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "result": {
+    "actionId": "3f742ddc-db7b-4153-b0d8-6040fcb09416",
+    "projectId": "01a21837-7a54-7a56-818a-188bb5c2ded5",
+    "siteId": "01a21837-7a55-7999-b1ca-0ac92ee119c0",
+    "verificationOperationId": "01a21848-467d-7c37-8345-43001fae867c",
+    "backendOperationId": "01a2183c-2142-70fe-b49f-161645eb14b9",
+    "descriptorStatus": "pending",
+    "descriptorHint": "The draft is not ready. Preserve this action and inputs; after readiness resolves, retry prepare_site with the same action and exact inputs to restore the entry from the frozen ZIP without repackaging or uploading."
+  },
+  "recoveryHistory": [
+    "Two initial attempts returned sites_request_failed before an action was recorded.",
+    "The bootstrap descriptor was restored with its original action and inputs.",
+    "One subsequent attempt returned sites_unavailable; status later returned sites_action_unavailable.",
+    "The final retry preserved the original complete action and exact inputs and succeeded."
+  ]
+}

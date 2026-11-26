@@ -1,0 +1,9 @@
+{
+  "siteId": "01a21837-7a55-7999-b1ca-0ac92ee119c0",
+  "requestId": "54e62f79-7614-4bed-8d28-cc61cab3198d",
+  "clientMigrationId": "580bf0d3-ae46-432c-8778-12a16265328b",
+  "displayName": "Initialize CourtFlow rooms, secrets and matches",
+  "schemaRef": "<已省略>",
+  "sql": "CREATE TABLE app.rooms (\n  room_code text PRIMARY KEY,\n  title text NOT NULL,\n  mode text NOT NULL,\n  courts integer NOT NULL,\n  score_rule jsonb NOT NULL,\n  preset text NOT NULL,\n  status text NOT NULL,\n  schedule_seed bigint NOT NULL,\n  version integer NOT NULL DEFAULT 1,\n  players jsonb NOT NULL,\n  fairness jsonb NOT NULL,\n  updated_at timestamptz NOT NULL DEFAULT now()\n);\n\nCREATE TABLE app.room_secrets (\n  room_code text PRIMARY KEY,\n  owner_token_hash text NOT NULL,\n  levels jsonb NOT NULL\n);\n\nCREATE TABLE app.matches (\n  id text PRIMARY KEY,\n  room_code text NOT NULL,\n  round integer NOT NULL,\n  court integer NOT NULL,\n  team_a jsonb NOT NULL,\n  team_b jsonb NOT NULL,\n  suggested_handicap integer NOT NULL DEFAULT 0,\n  status text NOT NULL,\n  referee_client_id text NULL,\n  referee_name text NULL,\n  score_a integer NOT NULL DEFAULT 0,\n  score_b integer NOT NULL DEFAULT 0,\n  winner text NULL,\n  version integer NOT NULL DEFAULT 1,\n  last_mutation_id text NULL,\n  updated_at timestamptz NOT NULL DEFAULT now()\n);\n\nCREATE INDEX matches_room_code_idx ON app.matches (room_code);\n",
+  "accessPolicies": []
+}

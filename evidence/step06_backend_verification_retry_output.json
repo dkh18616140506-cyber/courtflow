@@ -1,0 +1,13 @@
+{
+  "operation": "get_site",
+  "input": {
+    "siteId": "01a21837-7a55-7999-b1ca-0ac92ee119c0",
+    "include": ["backend"]
+  },
+  "output": {
+    "schemaVersion": 1,
+    "ok": false,
+    "error": "sites_unavailable"
+  },
+  "note": "Transient read failure after ensure_backend succeeded; the same read will be retried without changing resources."
+}

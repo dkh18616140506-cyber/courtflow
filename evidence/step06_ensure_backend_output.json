@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "result": {
+    "operation": {
+      "operation_id": "01a2183c-2142-70fe-b49f-161645eb14b9",
+      "state": "queued",
+      "committed": false,
+      "last_error_code": ""
+    }
+  }
+}

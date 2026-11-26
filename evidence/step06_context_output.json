@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "result": {
+    "local": {
+      "projectRoot": "<项目目录>",
+      "sites": [],
+      "unavailableSites": [
+        {
+          "path": "<项目目录>\\.羽球局主 CourtFlow.qoder.site",
+          "error": "sites_request_failed"
+        }
+      ]
+    },
+    "runtime": {
+      "productId": "qoder-cn",
+      "region": "cn",
+      "environment": "prod",
+      "host": {
+        "mode": "cli",
+        "filePreview": false,
+        "secretValueInput": false
+      }
+    }
+  }
+}

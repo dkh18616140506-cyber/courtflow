@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "result": {
+    "actionId": "ba78c5a9-5913-4b64-a02f-4b3b2f018a55",
+    "projectId": "01a21837-7a54-7a56-818a-188bb5c2ded5",
+    "siteId": "01a21837-7a55-7999-b1ca-0ac92ee119c0",
+    "verificationOperationId": "01a21837-8925-70f6-aea7-485f99e5e5de",
+    "descriptorPath": "<项目目录>\\.羽球局主 CourtFlow.qoder.site",
+    "descriptorStatus": "written"
+  }
+}

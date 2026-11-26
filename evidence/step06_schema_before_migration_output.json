@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "result": {
+    "database": {
+      "status": "ready",
+      "observed_at": "2026-11-26T14:22:04.957950Z",
+      "stale": true,
+      "last_operation_id": "01a2183c-2142-70fe-b49f-161645eb14b9"
+    },
+    "schemaRef": "<已省略>",
+    "tables": [],
+    "pages": {
+      "next_page": 0,
+      "total_size": 0
+    }
+  }
+}

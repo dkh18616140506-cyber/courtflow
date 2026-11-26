@@ -1,0 +1,23 @@
+{
+  "initialAttempt": {
+    "schemaVersion": 1,
+    "ok": false,
+    "error": "sites_unavailable"
+  },
+  "verificationAfterInitialAttempt": {
+    "mode": "private"
+  },
+  "recovery": "Retried with the same requestId, accessRef and exact inputs.",
+  "finalResult": {
+    "schemaVersion": 1,
+    "ok": true,
+    "result": {
+      "policy": {
+        "mode": "public",
+        "include_project_members": false,
+        "rule_count": "0",
+        "auth_integration_status": "not_required"
+      }
+    }
+  }
+}

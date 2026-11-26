@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "result": {
+    "operation": {
+      "operation_id": "01a21841-75dd-79ae-9da6-13679c645dd2",
+      "state": "succeeded",
+      "committed": false,
+      "last_error_code": ""
+    },
+    "steps": [
+      {
+        "sequence": "1",
+        "phase": "refresh_database_schema",
+        "level": "info",
+        "message_code": "database_catalog_refreshed"
+      }
+    ],
+    "next_after_sequence": "1",
+    "terminal": true,
+    "retryAfterMs": null,
+    "nextAction": "Read the affected resource and complete runtime acceptance."
+  }
+}

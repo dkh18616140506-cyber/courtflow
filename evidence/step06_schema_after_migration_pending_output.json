@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "result": {
+    "database": {
+      "status": "ready",
+      "observed_at": "",
+      "stale": true,
+      "last_operation_id": "01a2183e-cc22-75d3-b372-07c7deff603c"
+    },
+    "nextAction": "Wait for database readiness, or request a catalog refresh with requestId."
+  }
+}

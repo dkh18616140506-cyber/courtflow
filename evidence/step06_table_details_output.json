@@ -1,0 +1,30 @@
+{
+  "reads": [
+    {
+      "table": "rooms",
+      "output": {
+        "schemaVersion": 1,
+        "ok": false,
+        "error": "sites_unavailable"
+      }
+    },
+    {
+      "table": "room_secrets",
+      "output": {
+        "schemaVersion": 1,
+        "ok": true,
+        "columns": ["room_code", "owner_token_hash", "levels"],
+        "indexes": ["room_secrets_pkey"]
+      }
+    },
+    {
+      "table": "matches",
+      "output": {
+        "schemaVersion": 1,
+        "ok": true,
+        "columns": ["id", "room_code", "round", "court", "team_a", "team_b", "suggested_handicap", "status", "referee_client_id", "referee_name", "score_a", "score_b", "winner", "version", "last_mutation_id", "updated_at"],
+        "indexes": ["matches_pkey", "matches_room_code_idx"]
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "fullPrepareAttempts": 2,
+  "fullPrepareError": "sites_request_failed",
+  "actionStatusError": "sites_action_unavailable",
+  "databaseCatalog": {
+    "ready": true,
+    "tables": ["matches", "room_secrets", "rooms"],
+    "latestObservedSchemaRef": "sr_KIk9_o6FZwcSd1k8TWndoTXcObhUiLYQIuy7ewtX5lGKvjrBe4eBKj6FzPvpGRnu9CQVXUaIXgZZfadsLqxRnj8Lk7RJDlyd8Vlzk0DQ1tFfv3z21H_XhxMOslucGRs3MxMl5hsjY_orVgpiVilvQ_Kfy1bd_yGqX9pMlXSffRRubXUrnm9Tk4xIXNlH4thCtO4h4FMVJKn9EPYpP7VDQtP9S_Hvb98KHOdnLVXpGtZA8P6o8KmL5th8JlsCOssunnyvGaergW0mJnSKXMLI7u3XvSZ1bhajUgJHbHgn2GA3YERo0lf8QUHeb1AewA"
+  },
+  "localBinding": {
+    "path": ".羽球局主 CourtFlow.qoder.site",
+    "error": "sites_request_failed"
+  },
+  "nextRecovery": "Retry the original bootstrap preparation to restore the new site's descriptor, preserving its action and exact inputs."
+}

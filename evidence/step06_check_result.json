@@ -1,0 +1,18 @@
+{
+  "command": "npm run check",
+  "ok": true,
+  "tests": {
+    "total": 60,
+    "passed": 60,
+    "failed": 0
+  },
+  "build": {
+    "ok": true,
+    "output": "dist"
+  },
+  "projectVerification": {
+    "passed": 12,
+    "warnings": 0,
+    "failures": 0
+  }
+}

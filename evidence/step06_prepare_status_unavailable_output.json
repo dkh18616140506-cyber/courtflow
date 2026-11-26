@@ -1,0 +1,11 @@
+{
+  "input": {
+    "actionId": "3f742ddc-db7b-4153-b0d8-6040fcb09416"
+  },
+  "output": {
+    "schemaVersion": 1,
+    "ok": false,
+    "error": "sites_action_unavailable"
+  },
+  "interpretation": "No recorded deployment is available for this action; resume prepare_site with the same action and exact inputs."
+}

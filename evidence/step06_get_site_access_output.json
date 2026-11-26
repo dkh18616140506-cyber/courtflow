@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "result": {
+    "policy": {
+      "mode": "private",
+      "include_project_members": false,
+      "rule_count": "0",
+      "auth_integration_status": "ready"
+    },
+    "available_modes": [
+      {
+        "mode": "private",
+        "max_selected_users": 0,
+        "selected_users_must_be_same_organization": false,
+        "requires_confirmation": false
+      },
+      {
+        "mode": "selected",
+        "max_selected_users": 50,
+        "selected_users_must_be_same_organization": false,
+        "requires_confirmation": false
+      },
+      {
+        "mode": "public",
+        "max_selected_users": 0,
+        "selected_users_must_be_same_organization": false,
+        "requires_confirmation": true
+      }
+    ],
+    "targets": [],
+    "pages": {
+      "next_page": 0,
+      "total_size": 0
+    },
+    "accessRef": "<已省略>"
+  }
+}

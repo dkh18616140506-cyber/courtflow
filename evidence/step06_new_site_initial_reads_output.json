@@ -1,0 +1,27 @@
+{
+  "reads": [
+    {
+      "operation": "get_site",
+      "input": {
+        "siteId": "01a21837-7a55-7999-b1ca-0ac92ee119c0",
+        "include": ["backend"]
+      },
+      "output": {
+        "schemaVersion": 1,
+        "ok": false,
+        "error": "sites_unavailable"
+      }
+    },
+    {
+      "operation": "get_operation",
+      "input": {
+        "operationId": "01a21837-8925-70f6-aea7-485f99e5e5de"
+      },
+      "output": {
+        "schemaVersion": 1,
+        "ok": false,
+        "error": "sites_unavailable"
+      }
+    }
+  ]
+}

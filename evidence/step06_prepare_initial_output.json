@@ -1,0 +1,9 @@
+{
+  "inputFile": "evidence/step06_prepare_input.json",
+  "output": {
+    "schemaVersion": 1,
+    "ok": false,
+    "error": "sites_request_failed"
+  },
+  "recovery": "Preserve actionId and exact inputs; inspect status or retry the same preparation without creating another site."
+}

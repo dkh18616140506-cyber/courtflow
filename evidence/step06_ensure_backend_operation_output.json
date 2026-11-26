@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "result": {
+    "operation": {
+      "operation_id": "01a2183c-2142-70fe-b49f-161645eb14b9",
+      "state": "succeeded",
+      "committed": false,
+      "last_error_code": ""
+    },
+    "steps": [
+      {
+        "sequence": "1",
+        "phase": "provision_backend",
+        "level": "info",
+        "message_code": "task_succeeded"
+      },
+      {
+        "sequence": "2",
+        "phase": "initialize_database",
+        "level": "info",
+        "message_code": "task_succeeded"
+      }
+    ],
+    "next_after_sequence": "2",
+    "terminal": true,
+    "retryAfterMs": null,
+    "nextAction": "Read the affected resource and complete runtime acceptance."
+  }
+}
