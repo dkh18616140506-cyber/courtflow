@@ -4,6 +4,14 @@ import { generateSchedule } from '../core/scheduler.js';
 const STORAGE_KEY = 'courtflow:v0.3:rooms';
 const PENDING_KEY = 'courtflow:v1:pendingMutations';
 
+function isRetryableCloudError(error) {
+  return !error.status
+    || error.status >= 500
+    || [408, 425, 429].includes(error.status)
+    || error.code === 'BOT_DETECTED'
+    || error.message === 'BOT_DETECTED';
+}
+
 class MemoryStorage {
   constructor() { this.values = new Map(); }
   getItem(key) { return this.values.get(key) ?? null; }
@@ -373,6 +381,7 @@ export class QoderSitesRoomRepository {
     this.timeoutMs = timeoutMs;
     this.pollIntervalMs = pollIntervalMs;
     this.pendingMutations = this.loadPendingMutations();
+    this.flushing = new Map();
   }
 
   loadPendingMutations() {
@@ -469,9 +478,12 @@ export class QoderSitesRoomRepository {
     try {
       return await request();
     } catch (error) {
-      if (error.status && error.status < 500) throw error;
+      if (!isRetryableCloudError(error)) throw error;
       const cached = this.cachedRead(code);
-      const notices = [...fallbackNotices(), cached.notice].filter(Boolean);
+      const notice = error.status === 429
+        ? '云端访问太频繁，先显示最近一次同步的内容，稍后自动重试。'
+        : cached.notice;
+      const notices = [...fallbackNotices(), notice].filter(Boolean);
       return { ...cached, notice: notices.join(' ') };
     }
   }
@@ -578,7 +590,7 @@ export class QoderSitesRoomRepository {
       const state = await this.request(`/rooms/${code}/matches/${id}/${action}`, { method: 'POST', body, ownerToken: token });
       return this.cacheCloudState(code, state);
     } catch (error) {
-      if (error.status && error.status < 500) throw error;
+      if (!isRetryableCloudError(error)) throw error;
       return this.offlineMutation(code, id, action, body, token);
     }
   }
@@ -586,27 +598,35 @@ export class QoderSitesRoomRepository {
   submitScore(code, id, body, token) { return this.submitOrUndo(code, id, 'score', body, token); }
   undo(code, id, body, token) { return this.submitOrUndo(code, id, 'undo', body, token); }
 
-  async flushPendingMutations(code) {
-    let synced = 0;
-    const conflicts = [];
-    let mutations = this.pendingFor(code);
-    while (mutations.length) {
-      const mutation = mutations[0];
-      try {
-        await this.request(`/rooms/${code}/matches/${mutation.matchId}/${mutation.action}`, {
-          method: 'POST',
-          body: mutation.body,
-          ownerToken: mutation.ownerToken,
-        });
-        synced += 1;
-      } catch (error) {
-        if (!error.status || error.status >= 500) break;
-        conflicts.push(mutation);
+  flushPendingMutations(code) {
+    const active = this.flushing.get(code);
+    if (active) return active;
+    const flushing = Promise.resolve().then(async () => {
+      let synced = 0;
+      const conflicts = [];
+      while (true) {
+        const mutation = this.pendingFor(code)[0];
+        if (!mutation) break;
+        try {
+          await this.request(`/rooms/${code}/matches/${mutation.matchId}/${mutation.action}`, {
+            method: 'POST',
+            body: mutation.body,
+            ownerToken: mutation.ownerToken,
+          });
+          synced += 1;
+        } catch (error) {
+          if (isRetryableCloudError(error)) break;
+          conflicts.push(mutation);
+        }
+        const mutations = this.pendingFor(code);
+        const index = mutations.findIndex((item) => item === mutation
+          || (mutation.body.clientMutationId && item.body.clientMutationId === mutation.body.clientMutationId));
+        if (index !== -1) this.setPending(code, [...mutations.slice(0, index), ...mutations.slice(index + 1)]);
       }
-      mutations = mutations.slice(1);
-      this.setPending(code, mutations);
-    }
-    return { synced, conflicts };
+      return { synced, conflicts };
+    }).finally(() => this.flushing.delete(code));
+    this.flushing.set(code, flushing);
+    return flushing;
   }
 
   subscribeRoom(code, onUpdate, onError) {

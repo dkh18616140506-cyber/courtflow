@@ -165,6 +165,24 @@ test('读房断网只显示最近缓存，无缓存时不误报房间不存在',
   await assert.rejects(empty.getRoom(roomCode), /cloud_unavailable/);
 });
 
+test('读房遇到 429 显示最近缓存、离线状态和限流提示', async () => {
+  const { repository: fallback, roomCode } = localSetup();
+  let rateLimited = false;
+  const repository = new QoderSitesRoomRepository({
+    fetchImpl: async () => rateLimited
+      ? Response.json({ error: 'rate_limited' }, { status: 429 })
+      : Response.json(fallback.getRoom(roomCode)),
+    fallback,
+  });
+  const cached = await repository.joinRoom(roomCode);
+  rateLimited = true;
+  const result = await repository.getRoom(roomCode);
+  assert.equal(result.mode, 'cloud');
+  assert.equal(result.offline, true);
+  assert.equal(result.room.title, cached.room.title);
+  assert.match(result.notice, /云端访问太频繁，先显示最近一次同步的内容，稍后自动重试。/);
+});
+
 test('计分断网进入持久化队列，下轮先补传再读房且比分一致', async () => {
   const { repository: fallback, roomCode, ownerToken } = localSetup();
   const cloudState = structuredClone(fallback.getRoom(roomCode));
@@ -200,6 +218,117 @@ test('计分断网进入持久化队列，下轮先补传再读房且比分一�
   assert.match(synced.notice, /1 场比分已补传/);
   assert.equal(restored.pendingFor(roomCode).length, 0);
   assert.ok(requests.indexOf('score') < requests.lastIndexOf('get'));
+});
+
+test('补传进行中新记分不会被旧队列副本覆盖，同房间补传保持单 flight', async () => {
+  const { repository: fallback, roomCode, ownerToken } = localSetup();
+  const cloudState = structuredClone(fallback.getRoom(roomCode));
+  const matchId = cloudState.matches[0].id;
+  let online = true;
+  let scoreRequests = 0;
+  let releaseFirstScore;
+  let markFirstScoreStarted;
+  const firstScoreGate = new Promise((resolve) => { releaseFirstScore = resolve; });
+  const firstScoreStarted = new Promise((resolve) => { markFirstScoreStarted = resolve; });
+  const repository = new QoderSitesRoomRepository({
+    fetchImpl: async (url, options = {}) => {
+      if (!online) throw new TypeError('network offline');
+      if (url.endsWith('/score')) {
+        scoreRequests += 1;
+        const body = JSON.parse(options.body);
+        if (scoreRequests === 1) {
+          markFirstScoreStarted();
+          await firstScoreGate;
+        }
+        const match = cloudState.matches.find((item) => item.id === matchId);
+        Object.assign(match, {
+          scoreA: body.scoreA,
+          scoreB: body.scoreB,
+          status: 'scoring',
+          winner: null,
+          version: match.version + 1,
+          lastMutationId: body.clientMutationId,
+        });
+      }
+      return Response.json(cloudState);
+    },
+    fallback,
+  });
+  await repository.joinRoom(roomCode);
+  online = false;
+  await repository.submitScore(roomCode, matchId, {
+    clientId: 'client-local', expectedVersion: 1, scoreA: 1, scoreB: 0, clientMutationId: 'mutation-concurrent1',
+  }, ownerToken);
+  online = true;
+  const flushing = repository.flushPendingMutations(roomCode);
+  await firstScoreStarted;
+  assert.strictEqual(repository.flushPendingMutations(roomCode), flushing);
+  const second = await repository.submitScore(roomCode, matchId, {
+    clientId: 'client-local', expectedVersion: 2, scoreA: 2, scoreB: 0, clientMutationId: 'mutation-concurrent2',
+  }, ownerToken);
+  assert.equal(second.matches[0].scoreA, 2);
+  assert.equal(repository.pendingFor(roomCode).length, 2);
+  releaseFirstScore();
+  const flushed = await flushing;
+  assert.equal(flushed.synced, 2);
+  assert.equal(scoreRequests, 2);
+  assert.equal(repository.pendingFor(roomCode).length, 0);
+  const synced = repository.cacheCloudState(roomCode, cloudState);
+  assert.equal(synced.matches[0].scoreA, 2);
+  assert.equal(cloudState.matches[0].scoreA, 2);
+});
+
+test('记分与补传遇到 429、408、403 BOT_DETECTED 保留队列，恢复后比分一致', async () => {
+  const cases = [
+    { label: '429', status: 429, body: { error: 'rate_limited' } },
+    { label: '408', status: 408, body: { error: 'request_timeout' } },
+    { label: '403 BOT_DETECTED', status: 403, body: { code: 'BOT_DETECTED' } },
+  ];
+  for (const testCase of cases) {
+    const { repository: fallback, roomCode, ownerToken } = localSetup();
+    const cloudState = structuredClone(fallback.getRoom(roomCode));
+    const matchId = cloudState.matches[0].id;
+    let failuresRemaining = 2;
+    const repository = new QoderSitesRoomRepository({
+      fetchImpl: async (url, options = {}) => {
+        if (url.endsWith('/score')) {
+          if (failuresRemaining > 0) {
+            failuresRemaining -= 1;
+            return Response.json(testCase.body, { status: testCase.status });
+          }
+          const body = JSON.parse(options.body);
+          const match = cloudState.matches.find((item) => item.id === matchId);
+          Object.assign(match, {
+            scoreA: body.scoreA,
+            scoreB: body.scoreB,
+            status: 'finished',
+            winner: 'A',
+            version: match.version + 1,
+            lastMutationId: body.clientMutationId,
+          });
+        }
+        return Response.json(cloudState);
+      },
+      fallback,
+    });
+    await repository.joinRoom(roomCode);
+    const pending = await repository.submitScore(roomCode, matchId, {
+      clientId: 'client-local', expectedVersion: 1, scoreA: 15, scoreB: 13, clientMutationId: `mutation-retry-${testCase.status}`,
+    }, ownerToken);
+    assert.equal(pending.offline, true, testCase.label);
+    assert.equal(pending.pendingCount, 1, testCase.label);
+    const queued = structuredClone(repository.pendingFor(roomCode));
+    const retrying = await repository.getRoom(roomCode);
+    assert.deepEqual(repository.pendingFor(roomCode), queued, testCase.label);
+    assert.equal(retrying.matches[0].scoreA, 15, testCase.label);
+    assert.doesNotMatch(retrying.notice ?? '', /没有上传/, testCase.label);
+    const synced = await repository.getRoom(roomCode);
+    assert.equal(repository.pendingFor(roomCode).length, 0, testCase.label);
+    assert.equal(synced.matches[0].scoreA, 15, testCase.label);
+    assert.equal(synced.matches[0].scoreB, 13, testCase.label);
+    assert.equal(cloudState.matches[0].scoreA, 15, testCase.label);
+    assert.match(synced.notice, /1 场比分已补传/, testCase.label);
+  }
 });
 
 test('补传 409 后出队，展示云端与本机比分供核对', async () => {

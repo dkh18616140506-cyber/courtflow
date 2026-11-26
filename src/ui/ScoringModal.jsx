@@ -67,6 +67,10 @@ export default function ScoringModal({ match, room, players, clientId, isCloud, 
     try { await onClaim(); } catch { setMessage('认领未完成，请检查网络后重试。'); }
   }
 
+  async function release() {
+    try { await onRelease(); } catch { setMessage('释放未完成，请检查网络后重试。'); }
+  }
+
   if (match.status === 'finished') {
     return (
       <div className="modal-backdrop" role="presentation">
@@ -92,7 +96,7 @@ export default function ScoringModal({ match, room, players, clientId, isCloud, 
         {isCloud && (
           <div className="referee-bar">
             <span>{match.refereeClientId ? `执裁：${match.refereeName || '球友'}` : '本场尚未认领裁判'}</span>
-            {(!match.refereeClientId || canManage || isReferee) && <button className="text-button" type="button" onClick={isReferee ? onRelease : claim}>{isReferee ? '释放裁判' : canManage && match.refereeClientId ? '房主接管' : '我来做裁判'}</button>}
+            {(!match.refereeClientId || canManage || isReferee) && <button className="text-button" type="button" onClick={isReferee ? release : claim}>{isReferee ? '释放裁判' : canManage && match.refereeClientId ? '房主接管' : '我来做裁判'}</button>}
           </div>
         )}
         {lockedByOther && <p className="inline-notice">本场由 {match.refereeName || '其他球友'} 执裁，比分已锁定。</p>}
