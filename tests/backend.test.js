@@ -52,11 +52,11 @@ function assertNoSecrets(value) {
   assert.equal(serialized.includes('owner_token_hash'), false);
 }
 
-test('health 真正查询数据库并返回 1.0.2 云端状态', async () => {
+test('health 真正查询数据库并返回 1.0.3 云端状态', async () => {
   const { call } = setup();
   const response = await call('/health');
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ok: true, mode: 'cloud', version: '1.0.2', dbReady: true });
+  assert.deepEqual(await response.json(), { ok: true, mode: 'cloud', version: '1.0.3', dbReady: true });
 });
 
 test('建房生成 4 位码与一次性 ownerToken，公共读房不泄露机密', async () => {
@@ -133,7 +133,7 @@ test('裁判认领互斥，其他客户端不能抢占或释放', async () => {
   assert.equal((await released.json()).match.refereeClientId, null);
 });
 
-test('交分校验合法比分、版本冲突与 clientMutationId 幂等', async () => {
+test('交分校验合法比分、版本冲突与完赛后拒绝新交分', async () => {
   const { call } = setup();
   const { code, state } = await createScheduledRoom(call);
   const matchId = state.matches[0].id;
@@ -143,6 +143,12 @@ test('交分校验合法比分、版本冲突与 clientMutationId 幂等', async
     body: { clientId: 'client-aaaa', expectedVersion: 2, scoreA: 99, scoreB: 0, clientMutationId: 'mutation-invalid' },
   });
   assert.equal(invalid.status, 400);
+  const staleBeforeFinish = await call(`/rooms/${code}/matches/${matchId}/score`, {
+    method: 'POST',
+    body: { clientId: 'client-aaaa', expectedVersion: 1, scoreA: 10, scoreB: 8, clientMutationId: 'mutation-stale01' },
+  });
+  assert.equal(staleBeforeFinish.status, 409);
+  assert.deepEqual(await staleBeforeFinish.json(), { code: 'version_conflict' });
   const body = { clientId: 'client-aaaa', expectedVersion: 2, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-000001' };
   const scored = await call(`/rooms/${code}/matches/${matchId}/score`, { method: 'POST', body });
   assert.equal(scored.status, 200);
@@ -152,17 +158,34 @@ test('交分校验合法比分、版本冲突与 clientMutationId 幂等', async
   assert.equal(firstMatch.winner, 'A');
   assert.equal(firstMatch.version, 3);
   assert.equal(first.standings.reduce((sum, row) => sum + row.wins, 0), 2);
-  const replayed = await call(`/rooms/${code}/matches/${matchId}/score`, { method: 'POST', body });
-  assert.equal(replayed.status, 200);
-  assert.equal((await replayed.json()).matches.find((match) => match.id === matchId).version, 3);
-  const changed = await call(`/rooms/${code}/matches/${matchId}/score`, { method: 'POST', body: { ...body, scoreB: 12 } });
-  assert.equal(changed.status, 409);
   const stale = await call(`/rooms/${code}/matches/${matchId}/score`, {
     method: 'POST',
     body: { ...body, expectedVersion: 2, clientMutationId: 'mutation-000002', scoreA: 16, scoreB: 14 },
   });
   assert.equal(stale.status, 409);
+  assert.deepEqual(await stale.json(), { code: 'match_finished' });
   assertNoSecrets(first);
+});
+
+test('云端完赛后同编号交分重试成功且不改写比分和版本', async () => {
+  const { call } = setup();
+  const { code, state } = await createScheduledRoom(call);
+  const matchId = state.matches[0].id;
+  const path = `/rooms/${code}/matches/${matchId}`;
+  await call(`${path}/claim`, { method: 'POST', body: { clientId: 'client-aaaa' } });
+  const body = { clientId: 'client-aaaa', expectedVersion: 2, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-replay1' };
+  const scored = await call(`${path}/score`, { method: 'POST', body });
+  assert.equal(scored.status, 200);
+  const saved = await scored.json();
+  assert.equal(saved.matches[0].status, 'finished');
+  const forbidden = await call(`${path}/score`, { method: 'POST', body: { ...body, clientId: 'client-bbbb' } });
+  assert.equal(forbidden.status, 403);
+  const replayed = await call(`${path}/score`, { method: 'POST', body });
+  assert.equal(replayed.status, 200);
+  assert.deepEqual(await replayed.json(), saved);
+  const changed = await call(`${path}/score`, { method: 'POST', body: { ...body, scoreB: 12 } });
+  assert.equal(changed.status, 200);
+  assert.deepEqual(await changed.json(), saved);
 });
 
 test('非执裁者交分 403，撤销恢复未赛且重复操作编号幂等', async () => {
@@ -188,6 +211,39 @@ test('非执裁者交分 403，撤销恢复未赛且重复操作编号幂等', a
   const replayed = await call(`/rooms/${code}/matches/${matchId}/undo`, { method: 'POST', body: undoBody });
   assert.equal(replayed.status, 200);
   assert.equal((await replayed.json()).matches.find((item) => item.id === matchId).version, 4);
+});
+
+test('已完赛场次禁止非房主认领和任何新交分，房主接管与撤销后可重记', async () => {
+  const { call } = setup();
+  const { code, token, state } = await createScheduledRoom(call);
+  const matchId = state.matches[0].id;
+  const finished = await call(`/rooms/${code}/matches/${matchId}/score`, {
+    method: 'POST',
+    body: { clientId: 'owner-client', expectedVersion: 1, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-finish-owner1' },
+    token,
+  });
+  assert.equal(finished.status, 200);
+  const claimed = await call(`/rooms/${code}/matches/${matchId}/claim`, { method: 'POST', body: { clientId: 'client-other' } });
+  assert.equal(claimed.status, 409);
+  assert.deepEqual(await claimed.json(), { code: 'match_finished' });
+  const takeover = await call(`/rooms/${code}/matches/${matchId}/claim`, { method: 'POST', body: { clientId: 'owner-client', nickname: '房主' }, token });
+  assert.equal(takeover.status, 200);
+  assert.equal((await takeover.json()).match.status, 'finished');
+  const rejected = await call(`/rooms/${code}/matches/${matchId}/score`, {
+    method: 'POST',
+    body: { clientId: 'owner-client', expectedVersion: 3, scoreA: 16, scoreB: 14, clientMutationId: 'mutation-after-finish1' },
+    token,
+  });
+  assert.equal(rejected.status, 409);
+  assert.deepEqual(await rejected.json(), { code: 'match_finished' });
+  const undone = await call(`/rooms/${code}/matches/${matchId}/undo`, {
+    method: 'POST', body: { clientId: 'owner-client', expectedVersion: 3, clientMutationId: 'mutation-owner-undo1' }, token,
+  });
+  assert.equal(undone.status, 200);
+  const rescored = await call(`/rooms/${code}/matches/${matchId}/score`, {
+    method: 'POST', body: { clientId: 'owner-client', expectedVersion: 4, scoreA: 16, scoreB: 14, clientMutationId: 'mutation-owner-rescore1' }, token,
+  });
+  assert.equal(rescored.status, 200);
 });
 
 test('核心计分函数在浏览器源码与 Function 镜像中完全一致', () => {

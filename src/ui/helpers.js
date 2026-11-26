@@ -18,6 +18,7 @@ export function friendlyError(error) {
     invalid_undo_request: '撤销信息不完整，请刷新本场对阵后重试。',
     mutation_conflict: '这次比分与云端已保存的内容不一致，请核对后再试。',
     match_not_finished: '本场尚未完赛，暂时不能撤销比分。',
+    match_finished: '本场已完赛，如需改判请房主先撤销本场比分。',
     invalid_room_code: '房间号应是 4 位数字，请核对后再试。',
     invalid_json: '提交内容无法识别，请刷新页面后重试。',
     invalid_input: '提交内容不完整，请检查后重试。',

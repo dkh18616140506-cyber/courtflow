@@ -9,6 +9,7 @@ import {
   readShareFromHash,
   generateConfiguredSchedule,
   rescheduleRoom,
+  serializeRoomSnapshot,
 } from '../src/store/roomRepository.js';
 
 class TestStorage {
@@ -77,9 +78,15 @@ test('待同步队列写入失败时保留内存队列并显示存储不足警�
   assert.match(result.notice, /手机存储空间不足，待同步比分刷新页面后会丢失，请不要刷新，联网后会自动补传。/);
 });
 
-test('JSON 快照完整导出导入，可继续本机排程与执裁', () => {
-  const { repository, roomCode } = localSetup();
+test('默认 JSON 快照脱敏，交接快照含机密且导入后可继续排程执裁', () => {
+  const { repository, roomCode, ownerToken } = localSetup();
+  repository.saveLevels(roomCode, { p1: 9 }, ownerToken);
   const exported = repository.exportSnapshot(roomCode);
+  assert.equal(JSON.parse(exported).levels, undefined);
+  assert.equal(JSON.parse(exported).ownerToken, undefined);
+  const handover = JSON.parse(repository.exportSnapshot(roomCode, { includeSecrets: true }));
+  assert.equal(handover.levels.p1, 9);
+  assert.equal(handover.ownerToken, ownerToken);
   const restored = new LocalFirstRoomRepository({ storage: new TestStorage() });
   const imported = restored.importSnapshot(exported);
   assert.equal(imported.matches.length, 14);
@@ -90,6 +97,64 @@ test('JSON 快照完整导出导入，可继续本机排程与执裁', () => {
     clientId: 'client-local', expectedVersion: 2, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-local1',
   }, imported.ownerToken);
   assert.equal(scored.matches[0].status, 'finished');
+});
+
+test('同房间号快照导入分配新本机房间号且不覆盖原球局', () => {
+  const { repository, roomCode } = localSetup();
+  const original = structuredClone(repository.getRoom(roomCode));
+  const imported = repository.importSnapshot(repository.exportSnapshot(roomCode));
+  assert.notEqual(imported.room.roomCode, roomCode);
+  assert.deepEqual(repository.getRoom(roomCode), original);
+  assert.equal(imported.matches.every((match) => match.roomCode === imported.room.roomCode && match.id.startsWith(`${imported.room.roomCode}:`)), true);
+  assert.equal(repository.getRoom(imported.room.roomCode).matches.length, 14);
+});
+
+test('云端快照默认脱敏且同号只读分享另存后原房间不变', async () => {
+  const { repository, roomCode, ownerToken } = localSetup();
+  const original = structuredClone(repository.getRoom(roomCode));
+  const state = { ...original, mode: 'cloud', levels: { p1: 9 }, ownerToken };
+  const exported = JSON.parse(serializeRoomSnapshot(state));
+  assert.equal(Object.hasOwn(exported, 'levels'), false);
+  assert.equal(Object.hasOwn(exported, 'ownerToken'), false);
+  const handover = JSON.parse(serializeRoomSnapshot(state, { includeSecrets: true }));
+  assert.deepEqual(handover.levels, state.levels);
+  assert.equal(handover.ownerToken, ownerToken);
+  const shared = await decodeShareSnapshot(await encodeShareSnapshot(state));
+  const imported = repository.importSnapshot(shared);
+  assert.notEqual(imported.room.roomCode, roomCode);
+  assert.deepEqual(repository.getRoom(roomCode), original);
+  assert.deepEqual(imported.matches.map(({ id, roomCode, ...match }) => match), original.matches.map(({ id, roomCode, ...match }) => match));
+  assert.ok(imported.matches.every((match) => match.id.startsWith(`${imported.room.roomCode}:`)));
+});
+
+test('本机已完赛场次拒绝非房主认领与再次交分，房主撤销后可重记', () => {
+  const { repository, roomCode, ownerToken } = localSetup();
+  const matchId = repository.getRoom(roomCode).matches[0].id;
+  repository.submitScore(roomCode, matchId, {
+    clientId: 'owner-local', expectedVersion: 1, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-local-finish-owner1',
+  }, ownerToken);
+  assert.throws(() => repository.claimMatch(roomCode, matchId, { clientId: 'client-other', nickname: '其他球友' }), (error) => error.message === 'match_finished' && error.status === 409);
+  assert.throws(() => repository.submitScore(roomCode, matchId, {
+    clientId: 'owner-local', expectedVersion: 2, scoreA: 16, scoreB: 14, clientMutationId: 'mutation-local-after-finish1',
+  }, ownerToken), (error) => error.message === 'match_finished' && error.status === 409);
+  const takeover = repository.claimMatch(roomCode, matchId, { clientId: 'owner-local', nickname: '房主' }, ownerToken);
+  assert.equal(takeover.match.status, 'finished');
+  repository.undo(roomCode, matchId, { clientId: 'owner-local', expectedVersion: 3, clientMutationId: 'mutation-local-owner-undo1' }, ownerToken);
+  const rescored = repository.submitScore(roomCode, matchId, {
+    clientId: 'owner-local', expectedVersion: 4, scoreA: 16, scoreB: 14, clientMutationId: 'mutation-local-owner-rescore1',
+  }, ownerToken);
+  assert.equal(rescored.matches[0].scoreA, 16);
+});
+
+test('本机完赛后同编号交分重试成功且不改写比分和版本', () => {
+  const { repository, roomCode, ownerToken } = localSetup();
+  const matchId = repository.getRoom(roomCode).matches[0].id;
+  const body = { clientId: 'client-local', expectedVersion: 1, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-local-replay1' };
+  const saved = structuredClone(repository.submitScore(roomCode, matchId, body, ownerToken));
+  assert.equal(saved.matches[0].status, 'finished');
+  assert.throws(() => repository.submitScore(roomCode, matchId, body), /referee_required/);
+  assert.deepEqual(repository.submitScore(roomCode, matchId, body, ownerToken), saved);
+  assert.deepEqual(repository.submitScore(roomCode, matchId, { ...body, scoreB: 12 }, ownerToken), saved);
 });
 
 test('本机撤销重复提交同一操作编号直接成功且版本不变', () => {
@@ -397,7 +462,7 @@ test('补传收到 200 网页响应时保留队列且不误报冲突', async () 
   assert.doesNotMatch(result.notice ?? '', /没有上传/);
 });
 
-test('补传 409 后出队，展示云端与本机比分供核对', async () => {
+test('补传 match_finished 按业务拒绝出队并提示核对', async () => {
   const { repository: fallback, roomCode, ownerToken } = localSetup();
   const cloudState = structuredClone(fallback.getRoom(roomCode));
   const matchId = cloudState.matches[0].id;
@@ -405,7 +470,7 @@ test('补传 409 后出队，展示云端与本机比分供核对', async () => 
   const repository = new QoderSitesRoomRepository({
     fetchImpl: async (url) => {
       if (!online) throw new TypeError('network offline');
-      if (url.endsWith('/score')) return Response.json({ error: 'version_conflict' }, { status: 409 });
+      if (url.endsWith('/score')) return Response.json({ error: 'match_finished' }, { status: 409 });
       return Response.json(cloudState);
     },
     fallback,
@@ -421,11 +486,46 @@ test('补传 409 后出队，展示云端与本机比分供核对', async () => 
   assert.match(result.notice, /云端已是 0:0，你本机记的 15:13 没有上传，请核对/);
 });
 
+test('完赛交分响应丢失后同编号补传仍会继续同步后续撤销', async () => {
+  const { repository: fallback, roomCode, ownerToken } = localSetup();
+  const remote = new LocalFirstRoomRepository({ storage: new TestStorage() });
+  remote.importSnapshot(fallback.exportSnapshot(roomCode, { includeSecrets: true }));
+  const matchId = remote.getRoom(roomCode).matches[0].id;
+  let loseResponse = true;
+  const repository = new QoderSitesRoomRepository({
+    fallback,
+    fetchImpl: async (url, options) => {
+      if (url.endsWith('/score')) {
+        const saved = remote.submitScore(roomCode, matchId, JSON.parse(options.body), ownerToken);
+        if (loseResponse) {
+          loseResponse = false;
+          throw new TypeError('response lost');
+        }
+        return Response.json(saved);
+      }
+      if (url.endsWith('/undo')) return Response.json(remote.undo(roomCode, matchId, JSON.parse(options.body), ownerToken));
+      return Response.json(remote.getRoom(roomCode));
+    },
+  });
+  await repository.joinRoom(roomCode);
+  const pending = await repository.submitScore(roomCode, matchId, {
+    clientId: 'client-local', expectedVersion: 1, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-lost-score1',
+  }, ownerToken);
+  assert.equal(pending.pendingCount, 1);
+  assert.equal(remote.getRoom(roomCode).matches[0].status, 'finished');
+  await repository.undo(roomCode, matchId, {
+    clientId: 'client-local', expectedVersion: pending.matches[0].version, clientMutationId: 'mutation-lost-undo1',
+  }, ownerToken);
+  const synced = await repository.getRoom(roomCode);
+  assert.equal(synced.pendingCount, 0);
+  assert.equal(remote.getRoom(roomCode).matches[0].lastMutationId, 'mutation-lost-undo1');
+  assert.equal(synced.notice, '2 笔比分已补传。');
+});
+
 test('记分冲突后同场撤销一并出队，云端比分不被清零且只提示一次', async () => {
   const { repository: fallback, roomCode, ownerToken } = localSetup();
   const cloudState = structuredClone(fallback.getRoom(roomCode));
   const matchId = cloudState.matches[0].id;
-  Object.assign(cloudState.matches[0], { scoreA: 17, scoreB: 15, status: 'finished', winner: 'A', version: 2 });
   let online = true;
   let undoRequests = 0;
   const repository = new QoderSitesRoomRepository({
@@ -441,9 +541,10 @@ test('记分冲突后同场撤销一并出队，云端比分不被清零且只�
     fallback,
   });
   await repository.joinRoom(roomCode);
+  Object.assign(cloudState.matches[0], { scoreA: 17, scoreB: 15, status: 'finished', winner: 'A', version: 2 });
   online = false;
   const pending = await repository.submitScore(roomCode, matchId, {
-    clientId: 'client-local', expectedVersion: 2, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-cascade-score1',
+    clientId: 'client-local', expectedVersion: 1, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-cascade-score1',
   }, ownerToken);
   await repository.undo(roomCode, matchId, {
     clientId: 'client-local', expectedVersion: pending.matches[0].version, clientMutationId: 'mutation-cascade-undo1',
@@ -463,7 +564,6 @@ test('同场出现新待同步操作时冲突提示仍使用云端原始比分',
   const { repository: fallback, roomCode, ownerToken } = localSetup();
   const cloudState = structuredClone(fallback.getRoom(roomCode));
   const matchId = cloudState.matches[0].id;
-  Object.assign(cloudState.matches[0], { scoreA: 17, scoreB: 15, status: 'finished', winner: 'A', version: 2 });
   let online = true;
   let injectPending = false;
   const repository = new QoderSitesRoomRepository({
@@ -473,7 +573,7 @@ test('同场出现新待同步操作时冲突提示仍使用云端原始比分',
       if (options.method === 'GET' && injectPending) {
         injectPending = false;
         repository.offlineMutation(roomCode, matchId, 'score', {
-          clientId: 'client-local', expectedVersion: 3, scoreA: 16, scoreB: 14, clientMutationId: 'mutation-raw-pending1',
+          clientId: 'client-local', expectedVersion: 2, scoreA: 16, scoreB: 14, clientMutationId: 'mutation-raw-pending1',
         }, ownerToken);
       }
       return Response.json(cloudState);
@@ -481,16 +581,17 @@ test('同场出现新待同步操作时冲突提示仍使用云端原始比分',
     fallback,
   });
   await repository.joinRoom(roomCode);
+  Object.assign(cloudState.matches[0], { scoreA: 17, scoreB: 15, status: 'finished', winner: 'A', version: 2 });
   online = false;
   await repository.submitScore(roomCode, matchId, {
-    clientId: 'client-local', expectedVersion: 2, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-raw-conflict1',
+    clientId: 'client-local', expectedVersion: 1, scoreA: 14, scoreB: 13, clientMutationId: 'mutation-raw-conflict1',
   }, ownerToken);
   online = true;
   injectPending = true;
   const result = await repository.getRoom(roomCode);
   assert.equal(result.pendingCount, 1);
   assert.equal(result.matches[0].scoreA, 16);
-  assert.match(result.notice, /云端已是 17:15，你本机记的 15:13 没有上传/);
+  assert.match(result.notice, /云端已是 17:15，你本机记的 14:13 没有上传/);
   assert.doesNotMatch(result.notice, /云端已是 16:14/);
 });
 
@@ -498,7 +599,6 @@ test('冲突出队后读房失败，下一次读房仍展示原冲突提示', as
   const { repository: fallback, roomCode, ownerToken } = localSetup();
   const cloudState = structuredClone(fallback.getRoom(roomCode));
   const matchId = cloudState.matches[0].id;
-  Object.assign(cloudState.matches[0], { scoreA: 17, scoreB: 15, status: 'finished', winner: 'A', version: 2 });
   let online = true;
   let failedReads = 0;
   const repository = new QoderSitesRoomRepository({
@@ -514,9 +614,10 @@ test('冲突出队后读房失败，下一次读房仍展示原冲突提示', as
     fallback,
   });
   await repository.joinRoom(roomCode);
+  Object.assign(cloudState.matches[0], { scoreA: 17, scoreB: 15, status: 'finished', winner: 'A', version: 2 });
   online = false;
   await repository.submitScore(roomCode, matchId, {
-    clientId: 'client-local', expectedVersion: 2, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-deferred1',
+    clientId: 'client-local', expectedVersion: 1, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-deferred1',
   }, ownerToken);
   online = true;
   failedReads = 1;

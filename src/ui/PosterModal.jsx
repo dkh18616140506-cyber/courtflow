@@ -39,7 +39,7 @@ export default function PosterModal({ state, onClose, onCopy }) {
         {message && <p className="inline-success" role="status">{message}</p>}
         <div className="modal-actions two-columns">
           <button className="button primary" type="button" onClick={download}>下载高清 PNG</button>
-          <button className="button secondary" type="button" onClick={copyReport}>复制文字战报发微信群</button>
+          <button className="button secondary" type="button" onClick={copyReport}>复制文字战报</button>
         </div>
       </section>
     </div>

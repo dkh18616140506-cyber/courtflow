@@ -6,7 +6,7 @@ const CLIENT_ID = /^[A-Za-z0-9_-]{8,80}$/;
 const MUTATION_ID = /^[A-Za-z0-9_-]{8,100}$/;
 const MODES = new Set(['doubles', 'singles']);
 const PRESETS = new Set(['balance', 'rotation', 'random']);
-const VERSION = '1.0.2';
+const VERSION = '1.0.3';
 
 function json(data, status = 200) {
   return Response.json(data, { status });
@@ -364,12 +364,13 @@ export function createHandler({ db, BackendError }) {
     if (!validClient(body.clientId)) fail('invalid_client', 400);
     const current = await matchRowById(code, matchId);
     const owner = await isOwner(request, code);
+    if (current.status === 'finished' && !owner) fail('match_finished', 409);
     if (current.referee_client_id && current.referee_client_id !== body.clientId && !owner) fail('match_already_claimed', 409);
     if (current.referee_client_id === body.clientId) return json({ match: publicMatch(current) });
     const updated = single(await db.from('matches').update({
       referee_client_id: body.clientId,
       referee_name: String(body.nickname ?? '球友').trim().slice(0, 12) || '球友',
-      status: 'scoring',
+      status: current.status === 'finished' ? 'finished' : 'scoring',
       version: current.version + 1,
       updated_at: now(),
     }).eq('id', matchId).eq('room_code', code).eq('version', current.version).select('*').limit(1));
@@ -402,13 +403,11 @@ export function createHandler({ db, BackendError }) {
     const [current, room] = await Promise.all([matchRowById(code, matchId), roomRow(code)]);
     const owner = await isOwner(request, code);
     if (!owner && current.referee_client_id !== body.clientId) fail('referee_required', 403);
+    if (current.last_mutation_id && current.last_mutation_id === body.clientMutationId) return json(await readState(code));
+    if (current.status === 'finished') fail('match_finished', 409);
     if (!isValidScore(body.scoreA, body.scoreB, room.score_rule)) fail('invalid_score', 400);
     const finished = isGameOver(body.scoreA, body.scoreB, room.score_rule);
     const winner = getWinner(body.scoreA, body.scoreB, room.score_rule);
-    if (current.last_mutation_id === body.clientMutationId) {
-      if (current.score_a !== body.scoreA || current.score_b !== body.scoreB || current.winner !== winner) fail('mutation_conflict', 409);
-      return json(await readState(code));
-    }
     if (current.version !== body.expectedVersion) fail('version_conflict', 409);
     const updated = single(await db.from('matches').update({
       score_a: body.scoreA,

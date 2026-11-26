@@ -13,6 +13,7 @@
 ## 技术栈和目录
 - 架构优先级：优先 Qoder Sites 全栈（房间号多机同步 + 前端本地即时兜底）；若 Qoder Sites 后端配额受限，立即以稳健落地为第一要义采用纯前端 Local-First + URL Hash 分享 + JSON 快照导入导出。
 - 业务代码由 **Qoder（`qodercn`）** 按 `SPEC.md` 从零实现与部署；核心纯函数位于 `src/core/`，测试位于 `tests/`，过程证据存 `evidence/`。
+- v1.0.3 由 Qoder 开始实现，两个 Qoder 账号额度用尽后由 Codex 补完，交由 Claude 审查。
 
 ## 怎么启动、怎么自检
 - 启动：`npm run dev`

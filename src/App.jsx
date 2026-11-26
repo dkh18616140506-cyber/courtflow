@@ -9,25 +9,28 @@ import {
   readShareFromHash,
   generateConfiguredSchedule,
   rescheduleRoom,
+  serializeRoomSnapshot,
 } from './store/roomRepository.js';
 import Avatar from './ui/Avatar.jsx';
 import ScoringModal from './ui/ScoringModal.jsx';
 import PosterModal from './ui/PosterModal.jsx';
+import { clearScoreDraft } from './ui/scoringDraft.js';
+import { appStorage, STORAGE_UNAVAILABLE_MESSAGE } from './store/safeStorage.js';
 import { formatDiff, formatPercent, friendlyError, getSessionOptions, parseRoomQuery, pickPlayerLevels, ruleLabel } from './ui/helpers.js';
 
 const SAMPLE_SIGNUP = '#接龙\n周五羽球 19:00 体育馆\n1. 林羽\n2. 陈晨+1\n3. 苏婉(女)\n4、阿杰 晚到\n5. 周宁\n6. 许晴\n7. 赵可\n8. 何远';
 const OWNER_KEY = 'courtflow:v1:ownerTokens';
 const RECENT_KEY = 'courtflow:v1:recentRooms';
 const CURRENT_KEY = 'courtflow:v1:currentRoom';
-const localRepository = new LocalFirstRoomRepository();
+const localRepository = new LocalFirstRoomRepository({ storage: appStorage });
 const cloudRepository = new QoderSitesRoomRepository({ fallback: localRepository, pollIntervalMs: 2500 });
 
 function readJson(key, fallback) {
-  try { return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback; } catch { return fallback; }
+  try { return JSON.parse(appStorage.getItem(key) ?? 'null') ?? fallback; } catch { return fallback; }
 }
 
 function writeJson(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* repository surfaces storage capacity warnings */ }
+  try { appStorage.setItem(key, JSON.stringify(value)); } catch { /* malformed in-memory values are ignored */ }
 }
 
 function demoSnapshot() {
@@ -72,6 +75,17 @@ function Logo() {
   );
 }
 
+function NavIcon({ view }) {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+      {view === 'home' && <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4M17 3v4M3 10h18M12 13v5M9.5 15.5h5" /></>}
+      {view === 'matches' && <path d="M3 7h13m-3-3 3 3-3 3M21 17H8m3-3-3 3 3 3" />}
+      {view === 'rankings' && <path d="M3 17v-5h4v5m3 0V7h4v10m3 0v-8h4v8M2 21h20" />}
+      {view === 'records' && <path d="M6 3h9l4 4v14H6zM15 3v5h4M9 12h7M9 16h7" />}
+    </svg>
+  );
+}
+
 function PlayerChips({ players, onRemove }) {
   return (
     <div className="player-chips">
@@ -90,7 +104,7 @@ function PlayerChips({ players, onRemove }) {
 function FairnessMeter({ fairness = {} }) {
   const items = [
     { label: '重复搭档', value: `${fairness.dupPairs ?? 0} 对`, optimal: (fairness.dupPairs ?? 0) === (fairness.theoreticalMinDupPairs ?? 0) },
-    { label: '上场极差', value: `≤ ${fairness.playCountRange ?? 0} 场`, optimal: (fairness.playCountRange ?? 0) <= 1 },
+    { label: '上场极差', value: fairness.playCountRange ? `≤ ${fairness.playCountRange} 场` : '0 场', optimal: (fairness.playCountRange ?? 0) <= 1 },
     { label: '连续轮空', value: `${fairness.consecutiveByes ?? 0} 次`, optimal: (fairness.consecutiveByes ?? 0) === 0 },
     { label: '实力均衡分', value: `${fairness.balanceScore ?? 0} 分`, score: fairness.balanceScore ?? 0 },
   ];
@@ -117,15 +131,16 @@ export default function App() {
   const [readOnly, setReadOnly] = useState(false);
   const [ownerTokens, setOwnerTokens] = useState(() => readJson(OWNER_KEY, {}));
   const [clientId] = useState(() => {
-    const saved = localStorage.getItem('courtflow:v1:clientId');
+    const saved = appStorage.getItem('courtflow:v1:clientId');
     if (saved) return saved;
     const value = `client-${crypto.randomUUID()}`;
-    localStorage.setItem('courtflow:v1:clientId', value);
+    appStorage.setItem('courtflow:v1:clientId', value);
     return value;
   });
-  const [nickname, setNickname] = useState(() => localStorage.getItem('courtflow:v1:nickname') ?? '球友');
-  const [theme, setTheme] = useState(() => localStorage.getItem('courtflow:v1:theme') ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+  const [nickname, setNickname] = useState(() => appStorage.getItem('courtflow:v1:nickname') ?? '球友');
+  const [theme, setTheme] = useState(() => appStorage.getItem('courtflow:v1:theme') ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
   const [notice, setNotice] = useState('');
+  const [storageNotice, setStorageNotice] = useState(appStorage.available ? '' : STORAGE_UNAVAILABLE_MESSAGE);
   const [syncNotice, setSyncNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [joinCode, setJoinCode] = useState('');
@@ -163,12 +178,14 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem('courtflow:v1:theme', theme);
+    appStorage.setItem('courtflow:v1:theme', theme);
   }, [theme]);
 
   useEffect(() => {
-    localStorage.setItem('courtflow:v1:nickname', nickname);
+    appStorage.setItem('courtflow:v1:nickname', nickname);
   }, [nickname]);
+
+  useEffect(() => appStorage.subscribe(() => setStorageNotice(STORAGE_UNAVAILABLE_MESSAGE)), []);
 
   useEffect(() => {
     const nextPlayers = parsed.players;
@@ -239,7 +256,9 @@ export default function App() {
   }
 
   function loadDemo() {
-    const next = localRepository.importSnapshot(demoSnapshot());
+    const previous = localRepository.state.rooms['0008'];
+    for (const match of previous?.matches ?? []) clearScoreDraft('0008', match.id);
+    const next = localRepository.importSnapshot(demoSnapshot(), { overwrite: true });
     saveOwnerToken(next.room.roomCode, next.ownerToken);
     applyState(next, 'local');
     setReadOnly(false);
@@ -373,6 +392,7 @@ export default function App() {
         pendingCount,
       );
       if (result.notice) { setNotice(result.notice); return; }
+      for (const match of roomState.matches) clearScoreDraft(roomCode, match.id);
       applyState(result.state);
       if (retry) setScheduleRetry(null);
     } catch (error) { setNotice(friendlyError(error)); }
@@ -400,6 +420,7 @@ export default function App() {
       scoreB,
       clientMutationId: `mutation-${crypto.randomUUID()}`,
     }, ownerToken);
+    clearScoreDraft(roomCode, selectedMatchId);
     applyState(next);
     setSelectedMatchId(null);
   }
@@ -407,6 +428,7 @@ export default function App() {
   async function undoScore() {
     const match = roomState.matches.find((item) => item.id === selectedMatchId);
     const next = await currentRepository().undo(roomCode, selectedMatchId, { clientId, expectedVersion: match.version, clientMutationId: `mutation-${crypto.randomUUID()}` }, ownerToken);
+    clearScoreDraft(roomCode, selectedMatchId);
     applyState(next);
     setSelectedMatchId(null);
   }
@@ -431,17 +453,26 @@ export default function App() {
     await copyText(url, '只读战况分享链接已复制，零后端也能打开。');
   }
 
-  function exportSnapshot() {
-    const serialized = channel === 'local' && localRepository.state.rooms[roomCode]
-      ? localRepository.exportSnapshot(roomCode)
-      : JSON.stringify({ format: 'courtflow-room-v1', exportedAt: new Date().toISOString(), room: roomState.room, matches: roomState.matches, levels: {} }, null, 2);
-    const url = URL.createObjectURL(new Blob([serialized], { type: 'application/json' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `CourtFlow-${roomCode}-球局快照.json`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setNotice('球局 JSON 快照已导出。');
+  async function exportSnapshot(includeSecrets = false) {
+    try {
+      let serialized;
+      if (includeSecrets && (readOnly || !ownerToken)) return;
+      if (channel === 'local') {
+        serialized = localRepository.exportSnapshot(roomCode, { includeSecrets });
+      } else {
+        const secrets = includeSecrets
+          ? { levels: (await cloudRepository.getLevels(roomCode, ownerToken)).levels, ownerToken }
+          : {};
+        serialized = serializeRoomSnapshot({ ...roomState, ...secrets }, { includeSecrets });
+      }
+      const url = URL.createObjectURL(new Blob([serialized], { type: 'application/json' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `CourtFlow-${roomCode}-${includeSecrets ? '房主交接' : '球局'}快照.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice(includeSecrets ? '房主交接快照已导出，只发给接手的房主。' : '球局 JSON 快照已导出，不含隐藏等级和房主权限。');
+    } catch (error) { setNotice(friendlyError(error)); }
   }
 
   async function importSnapshot(file) {
@@ -462,7 +493,7 @@ export default function App() {
       matches: roomState.matches,
       levels: Object.fromEntries(roomState.room.players.map((player) => [player.id, 5])),
     });
-    saveOwnerToken(roomCode, next.ownerToken);
+    saveOwnerToken(next.room.roomCode, next.ownerToken);
     applyState(next, 'local');
     setReadOnly(false);
     window.history.replaceState({}, '', location.pathname);
@@ -486,7 +517,7 @@ export default function App() {
           <span className="eyebrow">60 秒体验完整球局</span>
           <h1>今天这场球，<br /><em>公平又痛快。</em></h1>
           <p>8 位球友、2 片场地、14 场轮转，已备好 3 场真实比分。</p>
-          <button className="button hero-button" type="button" onClick={loadDemo}>一键体验：高校社团周五 8 人局<span>→</span></button>
+          <button className="button hero-button" type="button" onClick={loadDemo}><span className="hero-button-label">一键体验：高校社团周五 8 人局</span><span>→</span></button>
           <div className="hero-foot"><span>免登录</span><span>本机 0ms 入局</span><span>完整战报</span>{roomCode === '0008' && <button type="button" onClick={() => { if (window.confirm('确定重置示例比分与全部改动吗？')) loadDemo(); }}>重置示例</button>}</div>
         </section>
 
@@ -535,7 +566,7 @@ export default function App() {
     return (
       <>
         <section className="room-banner">
-          <div><span className="eyebrow">{readOnly ? 'READ ONLY SHARE' : isCloud ? 'CLOUD ROOM' : roomCode === '0008' ? 'DEMO SESSION' : 'LOCAL SESSION'}</span><h1>{room.title}</h1><p>{room.mode === 'singles' ? '单打转' : '双打多人转'} · {room.courts} 片场地 · {ruleLabel(room.scoreRule, ' / ')}</p></div>
+          <div><span className="eyebrow">{readOnly ? 'READ ONLY SHARE' : isCloud ? 'CLOUD ROOM' : roomCode === '0008' ? 'DEMO SESSION' : 'LOCAL SESSION'}</span><h1>{room.title}</h1><p>{room.mode === 'singles' ? '单打转' : '双打多人转'} · {room.courts} 片场地 · <span className="rule-copy">{ruleLabel(room.scoreRule, ' / ')}</span></p></div>
           <button className="room-code" type="button" onClick={() => copyText(`${location.origin}${location.pathname}?room=${roomCode}`, '邀请链接已复制')} disabled={readOnly || roomState.mode !== 'cloud'}><span>房间号</span><strong>{roomCode}</strong><small>{roomState.mode === 'cloud' && !readOnly ? '点击复制邀请链接' : '本机专属'}</small></button>
         </section>
         {readOnly && <button className="button primary full-width" type="button" onClick={saveSharedToLocal}>存为本地球局继续打</button>}
@@ -553,11 +584,11 @@ export default function App() {
             <section className="round-section" key={round}>
               <div className="round-heading"><h2>第 {round} 轮</h2><span>{allRoundMatches.length} 场对阵</span></div>
               {visible.map((match) => (
-                <button className={`match-card status-${match.status}`} type="button" key={match.id} onClick={() => setSelectedMatchId(match.id)}>
+                <button className={`match-card status-${match.status}`} type="button" key={match.id} aria-disabled={readOnly} onClick={readOnly ? undefined : () => setSelectedMatchId(match.id)}>
                   <div className="match-meta"><span>场地 {match.court}</span><span className={`status-label ${match.status}`}>{match.status === 'finished' ? '已完赛' : match.status === 'scoring' ? '计分中' : '待开始'}</span></div>
                   <div className="match-main">
                     <div className="match-team"><div>{match.teamA.map((id) => <Avatar key={id} name={playerById(id)?.name ?? id} size={34} />)}</div><strong>{teamNames(match.teamA)}</strong></div>
-                    <div className="match-score"><strong>{match.scoreA}</strong><span>:</span><strong>{match.scoreB}</strong><small>{match.status === 'finished' ? '查看 / 改判' : '点击执裁'}</small></div>
+                    <div className="match-score"><strong>{match.scoreA}</strong><span>:</span><strong>{match.scoreB}</strong><small>{readOnly ? '只读战况' : match.status === 'finished' ? '查看 / 改判' : '点击执裁'}</small></div>
                     <div className="match-team"><div>{match.teamB.map((id) => <Avatar key={id} name={playerById(id)?.name ?? id} size={34} />)}</div><strong>{teamNames(match.teamB)}</strong></div>
                   </div>
                   <div className="match-foot">{match.suggestedHandicap > 0 && <span className="pill coral">建议让 {match.suggestedHandicap} 分</span>}{match.refereeClientId && <span className="pill blue">裁判 · {match.refereeName || '已锁定'}</span>}<span>›</span></div>
@@ -595,14 +626,30 @@ export default function App() {
         <section className="card records-card"><div className="section-heading"><div><span className="eyebrow">SESSION LIBRARY</span><h1>记录与球局交接</h1></div></div>
           {recent.length === 0 ? <p className="empty-copy">还没有历史球局，先去体验一场示例局吧。</p> : <div className="recent-list">{recent.map((entry) => <button type="button" key={entry.roomCode} className={entry.roomCode === roomCode ? 'active' : ''} onClick={() => openRecent(entry)}><span className="recent-icon">{entry.roomCode === '0008' ? '示' : entry.channel === 'cloud' ? '云' : '本'}</span><span><strong>{entry.title}</strong><small>#{entry.roomCode} · {entry.finished}/{entry.matches} 场完赛</small></span><i>›</i></button>)}</div>}
         </section>
-        {roomState && <section className="card transfer-card"><span className="eyebrow">BACKUP & SHARE</span><h2>当前球局：{roomState.room.title}</h2><p>分享链接只含公开战况；JSON 快照可用于换机继续。</p><div className="stack-actions"><button className="button secondary" type="button" onClick={shareSnapshot}>复制只读战况分享链接</button><button className="button secondary" type="button" onClick={exportSnapshot}>导出球局 JSON 快照</button><button className="button ghost" type="button" onClick={() => fileInputRef.current?.click()}>导入球局 JSON 快照</button></div><input ref={fileInputRef} className="visually-hidden" type="file" accept="application/json,.json" onChange={(event) => { importSnapshot(event.target.files?.[0]); event.target.value = ''; }} /></section>}
-        <section className="card about-card"><span className="eyebrow">ABOUT COURTFLOW</span><h2>关于与开发留痕</h2><div className="version-line"><strong>羽球局主 · CourtFlow</strong><span>v1.0.2</span></div><p>面向高校羽毛球社团的 Web 原生公平排阵、大字执裁与赛后战报工具。</p><dl><div><dt>架构模式</dt><dd>Qoder Sites 全栈同步 + 弱网比分排队补传</dd></div><div><dt>排程算法</dt><dd>圆周搭档覆盖 + Mulberry32 可复现模拟退火</dd></div><div><dt>自检摘要</dt><dd>核心、后端、仓储与界面工具测试全绿</dd></div><div><dt>隐私边界</dt><dd>隐藏等级仅房主可读，分享不含机密字段</dd></div></dl></section>
+        <section className="card transfer-card">
+          <span className="eyebrow">BACKUP & SHARE</span>
+          <h2>{roomState ? `当前球局：${roomState.room.title}` : '球局快照'}</h2>
+          {roomState && <p>分享链接只含公开战况。JSON 快照可用于换机继续。</p>}
+          <div className="stack-actions">
+            {roomState && <>
+              <button className="button secondary" type="button" onClick={shareSnapshot}>复制只读战况分享链接</button>
+              <button className="button secondary" type="button" onClick={() => exportSnapshot()}>导出球局 JSON 快照</button>
+              {ownerToken && !readOnly && <div className="handoff-action">
+                <small id="handoff-hint">只发给接手的房主。</small>
+                <button className="button secondary" type="button" aria-describedby="handoff-hint" onClick={() => exportSnapshot(true)}>导出房主交接快照（含隐藏等级和房主权限）</button>
+              </div>}
+            </>}
+            <button className="button ghost" type="button" onClick={() => fileInputRef.current?.click()}>导入球局 JSON 快照</button>
+          </div>
+          <input ref={fileInputRef} className="visually-hidden" type="file" accept="application/json,.json" onChange={(event) => { importSnapshot(event.target.files?.[0]); event.target.value = ''; }} />
+        </section>
+        <section className="card about-card"><span className="eyebrow">ABOUT COURTFLOW</span><h2>关于与开发留痕</h2><div className="version-line"><strong>羽球局主 · CourtFlow</strong><span>v1.0.3</span></div><p>面向高校羽毛球社团的 Web 原生公平排阵、大字执裁与赛后战报工具。</p><dl><div><dt>架构模式</dt><dd>Qoder Sites 全栈同步 + 弱网比分排队补传</dd></div><div><dt>排程算法</dt><dd>圆周搭档覆盖 + Mulberry32 可复现模拟退火</dd></div><div><dt>自检摘要</dt><dd>核心、后端、仓储与界面工具测试全绿</dd></div><div><dt>隐私边界</dt><dd>隐藏等级仅房主可读，分享不含机密字段</dd></div></dl></section>
       </>
     );
   }
 
   const statusLabel = readOnly ? '只读战况' : isCloud ? roomState?.pendingCount ? `${roomState.pendingCount} 笔比分待同步` : roomState?.offline ? '离线，最近同步内容' : `云端房 #${roomCode}${syncing ? ' 同步中' : ''}` : roomCode === '0008' ? '示例演示' : roomCode ? `本地球局 #${roomCode}` : '本机就绪';
-  const visibleNotice = [...new Set([notice, syncNotice].filter(Boolean))].join(' ');
+  const visibleNotice = [...new Set([storageNotice, notice, syncNotice].filter(Boolean))].join(' ');
 
   return (
     <div className="site-stage">
@@ -611,11 +658,11 @@ export default function App() {
           <button className="brand" type="button" onClick={() => setView('home')}><Logo /><span><strong>羽球局主</strong><small>CourtFlow</small></span></button>
           <div className="topbar-actions"><span className={`runtime-pill ${roomState?.offline && isCloud ? 'offline' : ''}`}><i />{statusLabel}</span><button className="theme-button" type="button" onClick={() => setTheme((value) => value === 'dark' ? 'light' : 'dark')} aria-label={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}>{theme === 'dark' ? <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4" /></svg> : <svg viewBox="0 0 24 24"><path d="M20 15.2A8.5 8.5 0 0 1 8.8 4 8.5 8.5 0 1 0 20 15.2Z" /></svg>}</button></div>
         </header>
-        {visibleNotice && <div className="notice-bar" role="status"><span>{visibleNotice}</span>{cloudCreateDraft && <div className="notice-action"><button className="button small secondary" type="button" disabled={busy} onClick={() => createConfiguredRoom(cloudCreateDraft, 'local')}>改建本机离线球局</button><small>改建后仅保存在本机，球友不能用房间号加入。</small></div>}<button className="notice-close" type="button" onClick={() => { setNotice(''); setSyncNotice(''); setCloudCreateDraft(null); }} aria-label="关闭提示">×</button></div>}
+        {visibleNotice && <div className="notice-bar" role="status"><span>{visibleNotice}</span>{cloudCreateDraft && <div className="notice-action"><button className="button small secondary" type="button" disabled={busy} onClick={() => createConfiguredRoom(cloudCreateDraft, 'local')}>改建本机离线球局</button><small>改建后仅保存在本机，球友不能用房间号加入。</small></div>}<button className="notice-close" type="button" onClick={() => { setStorageNotice(''); setNotice(''); setSyncNotice(''); setCloudCreateDraft(null); }} aria-label="关闭提示">×</button></div>}
         <main className="main-content">{view === 'home' ? renderHome() : view === 'matches' ? renderMatches() : view === 'rankings' ? renderRankings() : renderRecords()}</main>
-        <nav className="bottom-nav" aria-label="主导航">{[['home', '建局'], ['matches', '对阵'], ['rankings', '排名'], ['records', '记录']].map(([value, label]) => <button type="button" key={value} className={view === value ? 'active' : ''} onClick={() => setView(value)}><span>{label.slice(0, 1)}</span>{label}</button>)}</nav>
+        <nav className="bottom-nav" aria-label="主导航">{[['home', '建局'], ['matches', '对阵'], ['rankings', '排名'], ['records', '记录']].map(([value, label]) => <button type="button" key={value} className={view === value ? 'active' : ''} onClick={() => setView(value)}><span><NavIcon view={value} /></span>{label}</button>)}</nav>
       </div>
-      {selectedMatch && <ScoringModal match={selectedMatch} room={roomState.room} players={roomState.room.players} clientId={clientId} isCloud={isCloud} canManage={Boolean(ownerToken)} onClaim={claimMatch} onRelease={releaseMatch} onSubmit={submitScore} onUndo={undoScore} onClose={() => setSelectedMatchId(null)} />}
+      {selectedMatch && !readOnly && <ScoringModal key={`${roomCode}:${selectedMatch.id}`} match={selectedMatch} room={roomState.room} players={roomState.room.players} clientId={clientId} isCloud={isCloud} canManage={Boolean(ownerToken)} onClaim={claimMatch} onRelease={releaseMatch} onSubmit={submitScore} onUndo={undoScore} onClose={() => setSelectedMatchId(null)} />}
       {posterOpen && roomState && <PosterModal state={roomState} onClose={() => setPosterOpen(false)} onCopy={(text) => copyText(text, '文字战报已复制')} />}
     </div>
   );

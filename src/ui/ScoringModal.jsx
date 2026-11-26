@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { isGameOver, isValidScore } from '../core/scoring.js';
 import Avatar from './Avatar.jsx';
-import { ruleLabel } from './helpers.js';
+import { friendlyError, ruleLabel } from './helpers.js';
+import { clearScoreDraft, loadScoreDraft, saveScoreDraft, undoDraftScore, updateDraftScore } from './scoringDraft.js';
 
 export default function ScoringModal({ match, room, players, clientId, isCloud, canManage, onClaim, onRelease, onSubmit, onUndo, onClose }) {
-  const [scoreA, setScoreA] = useState(match.scoreA);
-  const [scoreB, setScoreB] = useState(match.scoreB);
+  const [scoreState, setScoreState] = useState(() => loadScoreDraft(room.roomCode, match, room.scoreRule));
+  const { scoreA, scoreB } = scoreState;
   const [countdown, setCountdown] = useState(0);
   const [cancelledKey, setCancelledKey] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState('');
   const submitRef = useRef(onSubmit);
+  const submitStartedRef = useRef(false);
+  const saveTimerRef = useRef(null);
   submitRef.current = onSubmit;
 
   const player = (id) => players.find((item) => item.id === id);
@@ -18,7 +21,7 @@ export default function ScoringModal({ match, room, players, clientId, isCloud, 
   const isReferee = match.refereeClientId === clientId;
   const canScore = !isCloud || canManage || isReferee;
   const lockedByOther = isCloud && match.refereeClientId && !isReferee && !canManage;
-  const finishedDraft = isGameOver(scoreA, scoreB, room.scoreRule)
+  const finishedDraft = match.status !== 'finished' && isGameOver(scoreA, scoreB, room.scoreRule)
     && (scoreA !== match.scoreA || scoreB !== match.scoreB)
     && canScore && !submitting;
   const draftKey = `${scoreA}:${scoreB}`;
@@ -29,42 +32,64 @@ export default function ScoringModal({ match, room, players, clientId, isCloud, 
     const startedAt = Date.now();
     setCountdown(2);
     const interval = setInterval(() => setCountdown(Math.max(0, 2 - (Date.now() - startedAt) / 1000)), 50);
-    const timeout = setTimeout(async () => {
+    saveTimerRef.current = setTimeout(async () => {
       clearInterval(interval);
+      submitStartedRef.current = true;
       setSubmitting(true);
       setMessage('正在安全落库…');
       try {
         await submitRef.current(scoreA, scoreB);
-      } catch {
+      } catch (error) {
+        submitStartedRef.current = false;
+        setCancelledKey(draftKey);
         setSubmitting(false);
-        setMessage('提交未完成，比分仍保留，请再次点击终局比分触发提交。');
+        setMessage(error.message === 'match_finished' ? friendlyError(error) : '提交未完成，比分仍保留。请调整比分或点击快捷置分重试。');
       }
     }, 2000);
-    return () => { clearInterval(interval); clearTimeout(timeout); };
+    return () => { clearInterval(interval); clearTimeout(saveTimerRef.current); };
   }, [finishedDraft, cancelledKey, draftKey, scoreA, scoreB]);
+
+  useEffect(() => {
+    if (match.status === 'finished') clearScoreDraft(room.roomCode, match.id);
+  }, [match.id, match.status, room.roomCode]);
+
+  function commitScore(nextA, nextB) {
+    if (submitStartedRef.current) return;
+    if (nextA !== scoreA || nextB !== scoreB) {
+      const next = updateDraftScore(scoreState, nextA, nextB);
+      setScoreState(next);
+      saveScoreDraft(room.roomCode, match.id, next);
+    }
+    setCancelledKey('');
+    setMessage('');
+  }
 
   function changeScore(side, delta) {
     if (!canScore || submitting) return;
     const nextA = side === 'A' ? Math.max(0, scoreA + delta) : scoreA;
     const nextB = side === 'B' ? Math.max(0, scoreB + delta) : scoreB;
-    if (isValidScore(nextA, nextB, room.scoreRule)) {
-      setScoreA(nextA);
-      setScoreB(nextB);
-      setCancelledKey('');
-      setMessage('');
-    }
+    if (isValidScore(nextA, nextB, room.scoreRule)) commitScore(nextA, nextB);
   }
 
   function quickScore(side) {
     if (!canScore || submitting) return;
     const target = room.scoreRule.target;
-    setScoreA(side === 'A' ? target : target - 2);
-    setScoreB(side === 'B' ? target : target - 2);
-    setCancelledKey('');
+    commitScore(side === 'A' ? target : target - 2, side === 'B' ? target : target - 2);
+  }
+
+  function undoLastPoint() {
+    if (submitStartedRef.current) return;
+    clearTimeout(saveTimerRef.current);
+    const next = undoDraftScore(scoreState, match);
+    saveScoreDraft(room.roomCode, match.id, next);
+    setScoreState(next);
+    setCancelledKey(`${next.scoreA}:${next.scoreB}`);
+    setCountdown(0);
+    setMessage('');
   }
 
   async function claim() {
-    try { await onClaim(); } catch { setMessage('认领未完成，请检查网络后重试。'); }
+    try { await onClaim(); } catch (error) { setMessage(error.message === 'match_finished' ? friendlyError(error) : '认领未完成，请检查网络后重试。'); }
   }
 
   async function release() {
@@ -90,9 +115,9 @@ export default function ScoringModal({ match, room, players, clientId, isCloud, 
       <section className="modal scoring-modal" role="dialog" aria-modal="true" aria-labelledby="scoring-title">
         <header className="modal-header">
           <div><span className="eyebrow">第 {match.round} 轮 · 场地 {match.court}</span><h2 id="scoring-title">单手大字执裁台</h2></div>
-          <button className="icon-button" type="button" onClick={onClose} aria-label="关闭执裁台">×</button>
+          <button className="icon-button" type="button" disabled={submitting} onClick={onClose} aria-label="关闭执裁台">×</button>
         </header>
-        <div className="rule-row"><span className="pill mint">{ruleLabel(room.scoreRule)}</span>{match.suggestedHandicap > 0 && <span className="pill coral">建议让 {match.suggestedHandicap} 分</span>}</div>
+        <div className="rule-row"><span className="pill mint rule-copy">{ruleLabel(room.scoreRule)}</span>{match.suggestedHandicap > 0 && <span className="pill coral">建议让 {match.suggestedHandicap} 分</span>}</div>
         {isCloud && (
           <div className="referee-bar">
             <span>{match.refereeClientId ? `执裁：${match.refereeName || '球友'}` : '本场尚未认领裁判'}</span>
@@ -114,14 +139,14 @@ export default function ScoringModal({ match, room, players, clientId, isCloud, 
         </div>
         <div className="score-tools">
           <button type="button" disabled={!canScore || submitting} onClick={() => quickScore('A')}>A 队到 {room.scoreRule.target}</button>
-          <button type="button" disabled={!canScore || submitting} onClick={() => { setScoreA(scoreB); setScoreB(scoreA); setCancelledKey(''); }}>交换比分</button>
+          <button type="button" disabled={!canScore || submitting} onClick={() => commitScore(scoreB, scoreA)}>交换比分</button>
           <button type="button" disabled={!canScore || submitting} onClick={() => quickScore('B')}>B 队到 {room.scoreRule.target}</button>
         </div>
         {message && <p className="inline-notice" role="status">{message}</p>}
         {finishedDraft && cancelledKey !== draftKey && (
           <div className="auto-save-bar" role="status">
             <div><strong>本局已结束 {scoreA}:{scoreB}</strong><span>胜方 {winner} · {Math.max(1, Math.ceil(countdown))} 秒后自动落库</span></div>
-            <button type="button" onClick={() => { setCancelledKey(draftKey); setCountdown(0); setScoreA(match.scoreA); setScoreB(match.scoreB); }}>点此撤销</button>
+            <button type="button" onClick={undoLastPoint}>点此撤销</button>
             <i style={{ transform: `scaleX(${countdown / 2})` }} />
           </div>
         )}

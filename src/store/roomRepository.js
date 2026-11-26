@@ -1,5 +1,6 @@
 import { RULES, isValidScore, isGameOver, getWinner, buildStandings, deriveAwards } from '../core/scoring.js';
 import { generateSchedule } from '../core/scheduler.js';
+import { appStorage } from './safeStorage.js';
 
 const STORAGE_KEY = 'courtflow:v0.3:rooms';
 const PENDING_KEY = 'courtflow:v1:pendingMutations';
@@ -26,12 +27,6 @@ export async function rescheduleRoom(repository, code, options, ownerToken, pend
   return { state };
 }
 
-class MemoryStorage {
-  constructor() { this.values = new Map(); }
-  getItem(key) { return this.values.get(key) ?? null; }
-  setItem(key, value) { this.values.set(key, String(value)); }
-}
-
 function randomToken() {
   const bytes = new Uint8Array(24);
   crypto.getRandomValues(bytes);
@@ -52,6 +47,16 @@ function publicState(snapshot) {
     standings: buildStandings(matches, room.players, room.scoreRule),
     awards: deriveAwards(matches, room.players, room.scoreRule),
   };
+}
+
+export function serializeRoomSnapshot({ room, matches, levels, ownerToken }, { includeSecrets = false } = {}) {
+  return JSON.stringify({
+    format: 'courtflow-room-v1',
+    exportedAt: new Date().toISOString(),
+    room,
+    matches,
+    ...(includeSecrets ? { levels, ownerToken } : {}),
+  }, null, 2);
 }
 
 function normalizePublicPlayer(player, index) {
@@ -125,7 +130,7 @@ export async function readShareFromHash(hash) {
 
 export class LocalFirstRoomRepository {
   constructor({ storage, storageKey = STORAGE_KEY } = {}) {
-    this.storage = storage ?? globalThis.localStorage ?? new MemoryStorage();
+    this.storage = storage ?? appStorage;
     this.storageKey = storageKey;
     this.persistenceError = false;
     this.state = this.load();
@@ -275,8 +280,15 @@ export class LocalFirstRoomRepository {
   }
 
   claimMatch(roomCode, matchId, { clientId, nickname }, ownerToken) {
+    const snapshot = this.snapshot(roomCode);
     const match = this.match(roomCode, matchId);
-    if (match.refereeClientId && match.refereeClientId !== clientId && this.snapshot(roomCode).ownerToken !== ownerToken) {
+    const isOwner = snapshot.ownerToken === ownerToken;
+    if (match.status === 'finished' && !isOwner) {
+      const error = new Error('match_finished');
+      error.status = 409;
+      throw error;
+    }
+    if (match.refereeClientId && match.refereeClientId !== clientId && !isOwner) {
       const error = new Error('match_already_claimed');
       error.status = 409;
       throw error;
@@ -284,7 +296,7 @@ export class LocalFirstRoomRepository {
     if (match.refereeClientId !== clientId) {
       match.refereeClientId = clientId;
       match.refereeName = String(nickname ?? '球友').slice(0, 12);
-      match.status = 'scoring';
+      match.status = match.status === 'finished' ? 'finished' : 'scoring';
       match.version += 1;
       match.updatedAt = new Date().toISOString();
       this.persist();
@@ -308,10 +320,15 @@ export class LocalFirstRoomRepository {
     const snapshot = this.snapshot(roomCode);
     const match = this.match(roomCode, matchId);
     if (snapshot.ownerToken !== ownerToken && match.refereeClientId !== clientId) throw new Error('referee_required');
+    if (clientMutationId && match.lastMutationId === clientMutationId) return this.result(roomCode);
+    if (match.status === 'finished') {
+      const error = new Error('match_finished');
+      error.status = 409;
+      throw error;
+    }
     if (!isValidScore(scoreA, scoreB, snapshot.room.scoreRule)) throw new Error('invalid_score');
     const finished = isGameOver(scoreA, scoreB, snapshot.room.scoreRule);
     const winner = getWinner(scoreA, scoreB, snapshot.room.scoreRule);
-    if (match.lastMutationId === clientMutationId) return this.result(roomCode);
     if (match.version !== expectedVersion) {
       const error = new Error('version_conflict');
       error.status = 409;
@@ -345,26 +362,29 @@ export class LocalFirstRoomRepository {
     return this.result(roomCode);
   }
 
-  exportSnapshot(roomCode) {
-    const snapshot = this.snapshot(roomCode);
-    return JSON.stringify({
-      format: 'courtflow-room-v1',
-      exportedAt: new Date().toISOString(),
-      ...snapshot,
-    }, null, 2);
+  exportSnapshot(roomCode, options) {
+    return serializeRoomSnapshot(this.snapshot(roomCode), options);
   }
 
-  importSnapshot(serialized) {
+  importSnapshot(serialized, { overwrite = false } = {}) {
     const input = typeof serialized === 'string' ? JSON.parse(serialized) : serialized;
     const snapshot = input?.format === 'courtflow-room-v1' ? input : input?.snapshot ?? input;
     const room = snapshot?.room;
     if (!room || !/^\d{4}$/.test(room.roomCode) || !Array.isArray(room.players) || !Array.isArray(snapshot.matches)) {
       throw new Error('invalid_snapshot');
     }
-    const code = room.roomCode;
+    let code = room.roomCode;
+    if (!overwrite && this.state.rooms[code]) {
+      do { code = randomRoomCode(); } while (this.state.rooms[code]);
+    }
     this.state.rooms[code] = {
-      room: { ...room, players: room.players.map(normalizePublicPlayer) },
-      matches: snapshot.matches.map((match) => ({ ...match, roomCode: code })),
+      room: { ...room, roomCode: code, players: room.players.map(normalizePublicPlayer) },
+      matches: snapshot.matches.map((match) => {
+        if (code === room.roomCode) return { ...match, roomCode: code };
+        const prefix = `${room.roomCode}:`;
+        const matchId = match.id.startsWith(prefix) ? match.id.slice(prefix.length) : match.id;
+        return { ...match, id: `${code}:${matchId}`, roomCode: code };
+      }),
       levels: { ...(snapshot.levels ?? {}) },
       ownerToken: snapshot.ownerToken ?? randomToken(),
     };
@@ -392,7 +412,7 @@ export class QoderSitesRoomRepository {
     this.baseUrl = baseUrl.replace(/\/$/, '');
     this.fetch = (...args) => fetchImpl(...args);
     this.fallback = fallback ?? new LocalFirstRoomRepository();
-    this.pendingStorage = this.fallback.storage ?? globalThis.localStorage ?? new MemoryStorage();
+    this.pendingStorage = this.fallback.storage ?? appStorage;
     this.timeoutMs = timeoutMs;
     this.pollIntervalMs = pollIntervalMs;
     this.pendingMutations = this.loadPendingMutations();
@@ -411,8 +431,7 @@ export class QoderSitesRoomRepository {
 
   persistPendingMutations() {
     try {
-      this.pendingStorage.setItem(PENDING_KEY, JSON.stringify(this.pendingMutations));
-      return true;
+      return this.pendingStorage.setItem(PENDING_KEY, JSON.stringify(this.pendingMutations)) !== false;
     } catch {
       return false;
     }
@@ -470,7 +489,7 @@ export class QoderSitesRoomRepository {
       ...merged,
       levels: cached?.levels ?? Object.fromEntries(state.room.players.map((player) => [player.id, 5])),
       ownerToken: ownerToken ?? cached?.ownerToken,
-    });
+    }, { overwrite: true });
     return {
       ...merged,
       ...publicState(merged),

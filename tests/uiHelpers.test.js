@@ -19,6 +19,7 @@ import { RULES } from '../src/core/scoring.js';
 test('平台拦截与后端错误码均转换为用户可理解的中文提示', () => {
   assert.match(friendlyError(new Error('BOT_DETECTED')), /手机浏览器或微信/);
   assert.match(friendlyError(new Error('level_player_not_found')), /已删除的球友/);
+  assert.equal(friendlyError(new Error('match_finished')), '本场已完赛，如需改判请房主先撤销本场比分。');
   for (const code of ['database_unavailable', 'room_not_found', 'match_not_found', 'owner_required', 'payload_too_large', 'invalid_json', 'invalid_input', 'invalid_room_config', 'room_code_unavailable', 'version_conflict', 'invalid_levels', 'invalid_schedule_config', 'invalid_client', 'match_already_claimed', 'referee_required', 'invalid_score_request', 'invalid_score', 'mutation_conflict', 'invalid_undo_request', 'match_not_finished', 'invalid_room_code', 'not_found']) {
     assert.doesNotMatch(friendlyError(new Error(code)), new RegExp(code));
   }
