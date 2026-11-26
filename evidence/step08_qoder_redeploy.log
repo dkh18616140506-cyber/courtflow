@@ -1,0 +1,12 @@
+本次重发**未能完成**，阻塞于 Qoder Sites 宿主登录态缺失。各步结果如下：
+
+1. **自检通过**：`npm run check` 全绿，68 条测试通过、构建成功、12 项项目检查通过；健康检查测试确认版本为 `1.0.2`。结果已写入 `evidence/step08_check_result.json`。
+2. **数据库结构读取失败**：`get_database_schema` 返回 `sites_auth_required`；随后 `get_context` 也返回相同错误。输入输出已保存为 `evidence/step08_schema_*.json` 和 `evidence/step08_context_*.json`。
+3. **未执行 `prepare_site`**：无法取得最新 `schemaRef`，因此没有创建新 `actionId` 或上传草稿。
+4. **未执行发布**：没有调用 `publish_site`。
+5. **未修改访问策略**：没有调用 `update_access_policy`。
+6. **未执行线上核实**：由于没有发布，未将当前线上版本误记为本次发布结果。
+7. **未生成完成结果文件**：没有伪造 `step08_redeploy_result.json` 的成功记录。
+8. **未提交**：未达到发布完成条件，因此没有创建提交，也没有 `git push`。
+
+全程未新建站点、未迁移或写入数据库、未删除或释放资源。请重启或恢复当前 Qoder 宿主会话的 Sites 登录态后再继续；届时可从第 2 步恢复，仍复用原站点。

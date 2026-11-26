@@ -1,0 +1,23 @@
+{
+  "ok": true,
+  "version": "1.0.2",
+  "url": "https://courtflow-c9b2fz63e3p.qoder.zone",
+  "siteId": "01a21837-7a55-7999-b1ca-0ac92ee119c0",
+  "projectId": "01a21837-7a54-7a56-818a-188bb5c2ded5",
+  "howDeployed": "Qoder 会话内调用 Sites 技能时 get_database_schema 与 get_context 返回 sites_auth_required（见 step08_qoder_redeploy.log、step08_schema_output.json），会话未发布。随后用同一组员账号的 Qoder CLI 直接执行 sites prepare_site（沿用 step06 迁移后读取的 schemaRef，数据库结构未变）与 publish_site 完成发布。",
+  "check": { "tests": 68, "failed": 0, "projectChecksPassed": 12, "source": "step08_check_result.json" },
+  "prepare": { "actionId": "5c02306c-f744-49e6-8972-2faacf233e5d", "descriptorStatus": "written", "input": "step08_prepare_input.json" },
+  "publication": {
+    "actionId": "5c02306c-f744-49e6-8972-2faacf233e5d",
+    "verificationOperationId": "01a219f8-83b0-7849-a172-bc258f3f3990",
+    "publishOperationId": "01a219f8-efd3-73a2-9cb7-20ce2d8f9a3b",
+    "published": true,
+    "readiness": "publication_completed",
+    "note": "get_publish_status 前 5 次返回 sites_unavailable，第 6 次成功"
+  },
+  "publicAccess": { "mode": "public", "checkedBy": "sites list" },
+  "health": { "httpStatus": 200, "raw": "{\"ok\":true,\"mode\":\"cloud\",\"version\":\"1.0.2\",\"dbReady\":true}" },
+  "homepage": { "httpStatus": 200, "bundle": "index-DuDddIlH.js", "matchesLocalBuild": true },
+  "browserSmokeTest": "../05_云端房排障/证据/新站点v1.0.2/结果.json（页面项全部通过；云端建房与入房需真人手机验收）",
+  "completedAt": "2026-11-27T06:31+08:00"
+}

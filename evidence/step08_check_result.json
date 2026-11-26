@@ -1,0 +1,19 @@
+{
+  "command": "npm run check",
+  "ok": true,
+  "tests": {
+    "total": 68,
+    "passed": 68,
+    "failed": 0
+  },
+  "build": {
+    "ok": true,
+    "output": "dist"
+  },
+  "projectVerification": {
+    "passed": 12,
+    "warnings": 0,
+    "failures": 0
+  },
+  "healthCheckVersion": "1.0.2"
+}
