@@ -94,6 +94,32 @@ test('完整分享 URL 可从 Hash 恢复只读战况', async () => {
   assert.equal(new URL(url).searchParams.get('from'), 'test');
 });
 
+test('默认 fetch 经无接收者封装调用，严格浏览器假 fetch 可完成建房', async () => {
+  const { repository: source, roomCode, ownerToken } = localSetup();
+  const created = { roomCode, ownerToken, ...source.getRoom(roomCode) };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async function strictFetch() {
+    if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation');
+    return Response.json(created, { status: 201 });
+  };
+  try {
+    const repository = new QoderSitesRoomRepository({ fallback: new LocalFirstRoomRepository({ storage: new TestStorage() }) });
+    const result = await repository.createRoom({ players: players.slice(0, 4) });
+    assert.equal(result.roomCode, roomCode);
+    assert.equal(result.mode, 'cloud');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('三种云端错误体都保留真实错误码和 HTTP 状态', async () => {
+  for (const body of [{ error: 'room_not_found' }, { error: { code: 'version_conflict' } }, { code: 'BOT_DETECTED' }]) {
+    const repository = new QoderSitesRoomRepository({ fetchImpl: async () => Response.json(body, { status: 409 }) });
+    const expected = typeof body.error === 'string' ? body.error : body.error?.code ?? body.code;
+    await assert.rejects(repository.request('/rooms/1234'), (error) => error.message === expected && error.status === 409);
+  }
+});
+
 test('云端 4xx 原样返回，不降级掩盖权限或版本冲突', async () => {
   const repository = new QoderSitesRoomRepository({
     fetchImpl: async () => Response.json({ code: 'version_conflict' }, { status: 409 }),
@@ -102,45 +128,143 @@ test('云端 4xx 原样返回，不降级掩盖权限或版本冲突', async () 
   await assert.rejects(repository.getRoom('1234'), (error) => error.status === 409 && error.message === 'version_conflict');
 });
 
-test('球友入房与轮询成功即缓存公开战况，随后断网可本地继续', async () => {
-  const { repository: fallback, roomCode } = localSetup();
-  const publicState = fallback.getRoom(roomCode);
-  let online = true;
-  const repository = new QoderSitesRoomRepository({
-    fetchImpl: async () => {
-      if (!online) throw new TypeError('network offline');
-      return Response.json(publicState);
-    },
-    fallback,
-  });
-  const joined = await repository.joinRoom(roomCode);
-  assert.equal(joined.mode, 'cloud');
-  const cachedOwnerToken = fallback.state.rooms[roomCode].ownerToken;
-  await repository.getRoom(roomCode);
-  assert.equal(fallback.state.rooms[roomCode].ownerToken, cachedOwnerToken);
-  online = false;
-  const offline = await repository.getRoom(roomCode);
-  assert.equal(offline.mode, 'local');
-  assert.equal(offline.matches.length, 14);
-  const match = offline.matches[0];
-  const claimed = await repository.claimMatch(roomCode, match.id, { clientId: 'guest-client', nickname: '球友' });
-  assert.equal(claimed.match.refereeClientId, 'guest-client');
-  const scored = await repository.submitScore(roomCode, match.id, {
-    clientId: 'guest-client', expectedVersion: 2, scoreA: 15, scoreB: 13, clientMutationId: 'guest-offline-score',
-  });
-  assert.equal(scored.mode, 'local');
-  assert.equal(scored.matches[0].status, 'finished');
-  assert.match(scored.notice, /云端暂时不可用/);
-});
-
-test('云端网络故障自动使用本机房间并返回非阻塞人话提示', async () => {
-  const { repository: fallback, roomCode } = localSetup();
+test('云端建房网络失败不会产生本机房', async () => {
+  const fallback = new LocalFirstRoomRepository({ storage: new TestStorage() });
+  let localCreates = 0;
+  const originalCreate = fallback.createRoom.bind(fallback);
+  fallback.createRoom = (...args) => { localCreates += 1; return originalCreate(...args); };
   const repository = new QoderSitesRoomRepository({
     fetchImpl: async () => { throw new TypeError('network offline'); },
     fallback,
   });
-  const state = await repository.getRoom(roomCode);
-  assert.equal(state.mode, 'local');
-  assert.equal(state.room.roomCode, roomCode);
-  assert.match(state.notice, /云端暂时不可用/);
+  await assert.rejects(repository.createRoom({ players: players.slice(0, 4) }), (error) => error.status === 503);
+  assert.equal(localCreates, 0);
+  assert.deepEqual(fallback.state.rooms, {});
+});
+
+test('读房断网只显示最近缓存，无缓存时不误报房间不存在', async () => {
+  const { repository: fallback, roomCode } = localSetup();
+  let online = true;
+  const repository = new QoderSitesRoomRepository({
+    fetchImpl: async () => {
+      if (!online) throw new TypeError('network offline');
+      return Response.json(fallback.getRoom(roomCode));
+    },
+    fallback,
+  });
+  await repository.joinRoom(roomCode);
+  online = false;
+  const offline = await repository.getRoom(roomCode);
+  assert.equal(offline.mode, 'cloud');
+  assert.equal(offline.offline, true);
+  assert.match(offline.notice, /离线，显示的是最近一次同步的内容/);
+  const empty = new QoderSitesRoomRepository({
+    fetchImpl: async () => { throw new TypeError('network offline'); },
+    fallback: new LocalFirstRoomRepository({ storage: new TestStorage() }),
+  });
+  await assert.rejects(empty.getRoom(roomCode), /cloud_unavailable/);
+});
+
+test('计分断网进入持久化队列，下轮先补传再读房且比分一致', async () => {
+  const { repository: fallback, roomCode, ownerToken } = localSetup();
+  const cloudState = structuredClone(fallback.getRoom(roomCode));
+  const matchId = cloudState.matches[0].id;
+  let online = true;
+  const requests = [];
+  const fetchImpl = async (url, options = {}) => {
+    if (!online) throw new TypeError('network offline');
+    if (url.endsWith('/score')) {
+      requests.push('score');
+      const body = JSON.parse(options.body);
+      const match = cloudState.matches.find((item) => item.id === matchId);
+      Object.assign(match, { scoreA: body.scoreA, scoreB: body.scoreB, status: 'finished', winner: 'A', version: match.version + 1, lastMutationId: body.clientMutationId });
+    } else if (options.method === 'GET') requests.push('get');
+    return Response.json(cloudState);
+  };
+  const repository = new QoderSitesRoomRepository({ fetchImpl, fallback });
+  await repository.joinRoom(roomCode);
+  online = false;
+  const body = { clientId: 'client-local', expectedVersion: 1, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-offline1' };
+  const pending = await repository.submitScore(roomCode, matchId, body, ownerToken);
+  assert.equal(pending.matches[0].scoreA, 15);
+  assert.equal(pending.pendingCount, 1);
+  assert.match(pending.notice, /1 场比分待同步/);
+  const restored = new QoderSitesRoomRepository({ fetchImpl, fallback });
+  assert.equal(restored.pendingFor(roomCode).length, 1);
+  assert.equal(restored.pendingFor(roomCode)[0].body.clientMutationId, body.clientMutationId);
+  online = true;
+  const synced = await restored.getRoom(roomCode);
+  assert.equal(synced.pendingCount, 0);
+  assert.equal(synced.matches[0].scoreA, 15);
+  assert.equal(synced.matches[0].scoreB, 13);
+  assert.match(synced.notice, /1 场比分已补传/);
+  assert.equal(restored.pendingFor(roomCode).length, 0);
+  assert.ok(requests.indexOf('score') < requests.lastIndexOf('get'));
+});
+
+test('补传 409 后出队，展示云端与本机比分供核对', async () => {
+  const { repository: fallback, roomCode, ownerToken } = localSetup();
+  const cloudState = structuredClone(fallback.getRoom(roomCode));
+  const matchId = cloudState.matches[0].id;
+  let online = true;
+  const repository = new QoderSitesRoomRepository({
+    fetchImpl: async (url) => {
+      if (!online) throw new TypeError('network offline');
+      if (url.endsWith('/score')) return Response.json({ error: 'version_conflict' }, { status: 409 });
+      return Response.json(cloudState);
+    },
+    fallback,
+  });
+  await repository.joinRoom(roomCode);
+  online = false;
+  await repository.submitScore(roomCode, matchId, {
+    clientId: 'client-local', expectedVersion: 1, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-conflict1',
+  }, ownerToken);
+  online = true;
+  const result = await repository.getRoom(roomCode);
+  assert.equal(repository.pendingFor(roomCode).length, 0);
+  assert.match(result.notice, /云端已是 0:0，你本机记的 15:13 没有上传，请核对/);
+});
+
+test('待同步队列未清空时，云端旧数据不覆盖本机比分', async () => {
+  const { repository: fallback, roomCode, ownerToken } = localSetup();
+  const cloudState = structuredClone(fallback.getRoom(roomCode));
+  const matchId = cloudState.matches[0].id;
+  let online = true;
+  const repository = new QoderSitesRoomRepository({
+    fetchImpl: async (url) => {
+      if (!online) throw new TypeError('network offline');
+      if (url.endsWith('/score')) return Response.json({ error: 'database_unavailable' }, { status: 503 });
+      return Response.json(cloudState);
+    },
+    fallback,
+  });
+  await repository.joinRoom(roomCode);
+  online = false;
+  await repository.submitScore(roomCode, matchId, {
+    clientId: 'client-local', expectedVersion: 1, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-pending1',
+  }, ownerToken);
+  online = true;
+  const result = await repository.getRoom(roomCode);
+  assert.equal(result.pendingCount, 1);
+  assert.equal(result.matches[0].scoreA, 15);
+  assert.equal(result.matches[0].scoreB, 13);
+  assert.match(result.notice, /1 场比分待同步/);
+});
+
+test('云端非计分写操作失败时本机缓存逐字段不变', async () => {
+  const { repository: fallback, roomCode } = localSetup();
+  let online = true;
+  const repository = new QoderSitesRoomRepository({
+    fetchImpl: async () => {
+      if (!online) throw new TypeError('network offline');
+      return Response.json(fallback.getRoom(roomCode));
+    },
+    fallback,
+  });
+  await repository.joinRoom(roomCode);
+  const before = structuredClone(fallback.state.rooms[roomCode]);
+  online = false;
+  await assert.rejects(repository.claimMatch(roomCode, before.matches[0].id, { clientId: 'guest-client', nickname: '球友' }));
+  assert.deepEqual(fallback.state.rooms[roomCode], before);
 });

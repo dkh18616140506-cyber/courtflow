@@ -2,7 +2,7 @@ import { RULES, isValidScore, isGameOver, getWinner, buildStandings, deriveAward
 import { generateSchedule } from '../core/scheduler.js';
 
 const STORAGE_KEY = 'courtflow:v0.3:rooms';
-const LOCAL_NOTICE = '云端暂时不可用，本次操作已安全保存在本机；恢复网络后可继续使用云端房间。';
+const PENDING_KEY = 'courtflow:v1:pendingMutations';
 
 class MemoryStorage {
   constructor() { this.values = new Map(); }
@@ -367,10 +367,35 @@ export class LocalFirstRoomRepository {
 export class QoderSitesRoomRepository {
   constructor({ baseUrl = '', fetchImpl = globalThis.fetch, fallback, timeoutMs = 6000, pollIntervalMs = 3000 } = {}) {
     this.baseUrl = baseUrl.replace(/\/$/, '');
-    this.fetch = fetchImpl;
+    this.fetch = (...args) => fetchImpl(...args);
     this.fallback = fallback ?? new LocalFirstRoomRepository();
+    this.pendingStorage = this.fallback.storage ?? globalThis.localStorage ?? new MemoryStorage();
     this.timeoutMs = timeoutMs;
     this.pollIntervalMs = pollIntervalMs;
+    this.pendingMutations = this.loadPendingMutations();
+  }
+
+  loadPendingMutations() {
+    try {
+      const parsed = JSON.parse(this.pendingStorage.getItem(PENDING_KEY) ?? '{}');
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  persistPendingMutations() {
+    try { this.pendingStorage.setItem(PENDING_KEY, JSON.stringify(this.pendingMutations)); } catch { /* the active session keeps its queue in memory */ }
+  }
+
+  pendingFor(code) {
+    return this.pendingMutations[code] ?? [];
+  }
+
+  setPending(code, mutations) {
+    if (mutations.length) this.pendingMutations[code] = mutations;
+    else delete this.pendingMutations[code];
+    this.persistPendingMutations();
   }
 
   async request(path, { method = 'GET', body, ownerToken } = {}) {
@@ -388,7 +413,8 @@ export class QoderSitesRoomRepository {
       });
       const data = await response.json().catch(() => null);
       if (!response.ok || !data || typeof data !== 'object') {
-        const error = new Error(data?.error?.code ?? data?.code ?? 'cloud_request_failed');
+        const errorCode = typeof data?.error === 'string' ? data.error : data?.error?.code ?? data?.code;
+        const error = new Error(errorCode ?? 'cloud_request_failed');
         error.status = response.status;
         throw error;
       }
@@ -401,56 +427,187 @@ export class QoderSitesRoomRepository {
     }
   }
 
-  async cloudOrLocal(cloud, local) {
-    try {
-      return await cloud();
-    } catch (error) {
-      if (error.status && error.status < 500) throw error;
-      const result = await local();
-      return { ...result, mode: 'local', notice: result.notice ?? LOCAL_NOTICE };
-    }
-  }
-
   cacheCloudState(code, state, ownerToken) {
     const cached = this.fallback.state.rooms[code];
+    const pendingIds = new Set(this.pendingFor(code).map((mutation) => mutation.matchId));
+    const matches = state.matches.map((match) => {
+      const localMatch = cached?.matches.find((item) => item.id === match.id);
+      return pendingIds.has(match.id) && localMatch ? { ...localMatch } : { ...match };
+    });
+    const merged = { ...state, matches };
     this.fallback.importSnapshot({
-      ...state,
+      ...merged,
       levels: cached?.levels ?? Object.fromEntries(state.room.players.map((player) => [player.id, 5])),
       ownerToken: ownerToken ?? cached?.ownerToken,
     });
-    return { ...state, mode: 'cloud' };
+    return {
+      ...merged,
+      ...publicState(merged),
+      mode: 'cloud',
+      offline: false,
+      pendingCount: this.pendingFor(code).length,
+    };
   }
 
-  createRoom(config) {
-    return this.cloudOrLocal(
-      async () => {
-        const created = await this.request('/rooms', { method: 'POST', body: config });
-        return this.cacheCloudState(created.roomCode, created, created.ownerToken);
-      },
-      () => this.fallback.createRoom(config),
-    );
+  cachedRead(code) {
+    if (!this.fallback.state.rooms[code]) {
+      const error = new Error('cloud_unavailable');
+      error.status = 503;
+      throw error;
+    }
+    const cached = this.fallback.getRoom(code);
+    return {
+      ...cached,
+      mode: 'cloud',
+      offline: true,
+      pendingCount: this.pendingFor(code).length,
+      notice: '离线，显示的是最近一次同步的内容。',
+    };
+  }
+
+  async readCloudOrCache(code, request, fallbackNotices = () => []) {
+    try {
+      return await request();
+    } catch (error) {
+      if (error.status && error.status < 500) throw error;
+      const cached = this.cachedRead(code);
+      const notices = [...fallbackNotices(), cached.notice].filter(Boolean);
+      return { ...cached, notice: notices.join(' ') };
+    }
+  }
+
+  async createRoom(config) {
+    const created = await this.request('/rooms', { method: 'POST', body: config });
+    return this.cacheCloudState(created.roomCode, created, created.ownerToken);
   }
 
   joinRoom(code) {
-    return this.cloudOrLocal(
-      async () => this.cacheCloudState(code, await this.request(`/rooms/${code}/join`, { method: 'POST', body: {} })),
-      () => this.fallback.joinRoom(code),
-    );
+    return this.readCloudOrCache(code, async () => this.cacheCloudState(
+      code,
+      await this.request(`/rooms/${code}/join`, { method: 'POST', body: {} }),
+    ));
   }
+
+  flushNotices(flushed, state, code) {
+    const notices = [];
+    if (flushed.synced) notices.push(`${flushed.synced} 场比分已补传。`);
+    for (const conflict of flushed.conflicts) {
+      const cloudMatch = state?.matches.find((match) => match.id === conflict.matchId);
+      notices.push(cloudMatch
+        ? `这场比分云端已是 ${cloudMatch.scoreA}:${cloudMatch.scoreB}，你本机记的 ${conflict.body.scoreA ?? 0}:${conflict.body.scoreB ?? 0} 没有上传，请核对。`
+        : '一场本机比分没有上传，请刷新后核对。');
+    }
+    const pendingCount = this.pendingFor(code).length;
+    if (pendingCount) notices.push(`${pendingCount} 场比分待同步。`);
+    return notices;
+  }
+
   getRoom(code) {
-    return this.cloudOrLocal(
-      async () => this.cacheCloudState(code, await this.request(`/rooms/${code}`)),
-      () => this.fallback.getRoom(code),
-    );
+    let flushed = { synced: 0, conflicts: [] };
+    return this.readCloudOrCache(code, async () => {
+      flushed = await this.flushPendingMutations(code);
+      const state = this.cacheCloudState(code, await this.request(`/rooms/${code}`));
+      const notices = this.flushNotices(flushed, state, code);
+      return { ...state, notice: notices.join(' ') || undefined };
+    }, () => this.flushNotices(flushed, null, code));
   }
-  updateConfig(code, patch, token) { return this.cloudOrLocal(() => this.request(`/rooms/${code}/config`, { method: 'PUT', body: patch, ownerToken: token }), () => this.fallback.updateConfig(code, patch, token)); }
-  getLevels(code, token) { return this.cloudOrLocal(() => this.request(`/rooms/${code}/levels`, { ownerToken: token }), () => this.fallback.getLevels(code, token)); }
-  saveLevels(code, levels, token) { return this.cloudOrLocal(() => this.request(`/rooms/${code}/levels`, { method: 'PUT', body: { levels }, ownerToken: token }), () => this.fallback.saveLevels(code, levels, token)); }
-  generateSchedule(code, options, token) { return this.cloudOrLocal(() => this.request(`/rooms/${code}/schedule`, { method: 'POST', body: options, ownerToken: token }), () => this.fallback.generateSchedule(code, options, token)); }
-  claimMatch(code, id, body, token) { return this.cloudOrLocal(() => this.request(`/rooms/${code}/matches/${id}/claim`, { method: 'POST', body, ownerToken: token }), () => this.fallback.claimMatch(code, id, body, token)); }
-  releaseMatch(code, id, body, token) { return this.cloudOrLocal(() => this.request(`/rooms/${code}/matches/${id}/release`, { method: 'POST', body, ownerToken: token }), () => this.fallback.releaseMatch(code, id, body, token)); }
-  submitScore(code, id, body, token) { return this.cloudOrLocal(() => this.request(`/rooms/${code}/matches/${id}/score`, { method: 'POST', body, ownerToken: token }), () => this.fallback.submitScore(code, id, body, token)); }
-  undo(code, id, body, token) { return this.cloudOrLocal(() => this.request(`/rooms/${code}/matches/${id}/undo`, { method: 'POST', body, ownerToken: token }), () => this.fallback.undo(code, id, body, token)); }
+
+  async updateConfig(code, patch, token) {
+    return this.cacheCloudState(code, await this.request(`/rooms/${code}/config`, { method: 'PUT', body: patch, ownerToken: token }));
+  }
+
+  getLevels(code, token) {
+    return this.request(`/rooms/${code}/levels`, { ownerToken: token });
+  }
+
+  async saveLevels(code, levels, token) {
+    const result = await this.request(`/rooms/${code}/levels`, { method: 'PUT', body: { levels }, ownerToken: token });
+    if (this.fallback.state.rooms[code]) {
+      this.fallback.state.rooms[code].levels = { ...result.levels };
+      this.fallback.persist();
+    }
+    return result;
+  }
+
+  async generateSchedule(code, options, token) {
+    return this.cacheCloudState(code, await this.request(`/rooms/${code}/schedule`, { method: 'POST', body: options, ownerToken: token }));
+  }
+
+  cacheMatch(code, match) {
+    const cached = this.fallback.state.rooms[code];
+    if (!cached) return;
+    cached.matches = cached.matches.map((item) => item.id === match.id ? { ...match } : item);
+    this.fallback.persist();
+  }
+
+  async claimMatch(code, id, body, token) {
+    const result = await this.request(`/rooms/${code}/matches/${id}/claim`, { method: 'POST', body, ownerToken: token });
+    this.cacheMatch(code, result.match);
+    return result;
+  }
+
+  async releaseMatch(code, id, body, token) {
+    const result = await this.request(`/rooms/${code}/matches/${id}/release`, { method: 'POST', body, ownerToken: token });
+    this.cacheMatch(code, result.match);
+    return result;
+  }
+
+  enqueueMutation(code, matchId, action, body, ownerToken, localResult) {
+    const mutations = [...this.pendingFor(code), { matchId, action, body, ownerToken }];
+    this.setPending(code, mutations);
+    const notice = `${mutations.length} 场比分待同步，恢复网络后自动补传。`;
+    return {
+      ...localResult,
+      mode: 'cloud',
+      offline: true,
+      pendingCount: mutations.length,
+      notice: localResult.notice ? `${localResult.notice} ${notice}` : notice,
+    };
+  }
+
+  offlineMutation(code, id, action, body, token) {
+    const localResult = action === 'score'
+      ? this.fallback.submitScore(code, id, body, token)
+      : this.fallback.undo(code, id, body, token);
+    return this.enqueueMutation(code, id, action, body, token, localResult);
+  }
+
+  async submitOrUndo(code, id, action, body, token) {
+    if (this.pendingFor(code).length) return this.offlineMutation(code, id, action, body, token);
+    try {
+      const state = await this.request(`/rooms/${code}/matches/${id}/${action}`, { method: 'POST', body, ownerToken: token });
+      return this.cacheCloudState(code, state);
+    } catch (error) {
+      if (error.status && error.status < 500) throw error;
+      return this.offlineMutation(code, id, action, body, token);
+    }
+  }
+
+  submitScore(code, id, body, token) { return this.submitOrUndo(code, id, 'score', body, token); }
+  undo(code, id, body, token) { return this.submitOrUndo(code, id, 'undo', body, token); }
+
+  async flushPendingMutations(code) {
+    let synced = 0;
+    const conflicts = [];
+    let mutations = this.pendingFor(code);
+    while (mutations.length) {
+      const mutation = mutations[0];
+      try {
+        await this.request(`/rooms/${code}/matches/${mutation.matchId}/${mutation.action}`, {
+          method: 'POST',
+          body: mutation.body,
+          ownerToken: mutation.ownerToken,
+        });
+        synced += 1;
+      } catch (error) {
+        if (!error.status || error.status >= 500) break;
+        conflicts.push(mutation);
+      }
+      mutations = mutations.slice(1);
+      this.setPending(code, mutations);
+    }
+    return { synced, conflicts };
+  }
 
   subscribeRoom(code, onUpdate, onError) {
     let stopped = false;
@@ -459,7 +616,7 @@ export class QoderSitesRoomRepository {
     const poll = async () => {
       try {
         const state = await this.getRoom(code);
-        failures = state.mode === 'local' ? failures + 1 : 0;
+        failures = state.offline ? failures + 1 : 0;
         if (!stopped) onUpdate(state);
       } catch (error) {
         failures += 1;

@@ -1,5 +1,41 @@
 export const AVATAR_COLORS = Object.freeze(['#B9E7DD', '#FFD5C5', '#CDE0F7', '#F7DFA9', '#D9E4BC', '#E5D5EF', '#C8E6E8', '#F4CBD3']);
 
+export function friendlyError(error) {
+  const messages = {
+    room_not_found: '没有找到这个房间，请核对 4 位房间号。',
+    match_not_found: '没有找到这场对阵，请刷新房间后再试。',
+    owner_required: '只有房主可以执行这个操作，请联系房主。',
+    version_conflict: '房间刚有新变化，本次操作未完成，请刷新后再试。',
+    match_already_claimed: '这场已有球友执裁，请选择其他场次。',
+    referee_required: '你不是本场裁判，请先认领裁判再计分。',
+    invalid_room_config: '请检查名单、场地与赛制是否填写完整。',
+    invalid_schedule_config: '当前名单无法生成对阵，请检查人数、赛制和场地后再试。',
+    invalid_levels: '实力等级需要是 1 到 9 的整数，请检查后重试。',
+    level_player_not_found: '等级名单里有已删除的球友，请刷新名单后再保存。',
+    invalid_client: '本次设备信息不完整，请刷新页面后重试。',
+    invalid_score: '这个比分不符合当前计分规则，请核对后再提交。',
+    invalid_score_request: '比分信息不完整，请刷新本场对阵后重新提交。',
+    invalid_undo_request: '撤销信息不完整，请刷新本场对阵后重试。',
+    mutation_conflict: '这次比分与云端已保存的内容不一致，请核对后再试。',
+    match_not_finished: '本场尚未完赛，暂时不能撤销比分。',
+    invalid_room_code: '房间号应是 4 位数字，请核对后再试。',
+    invalid_json: '提交内容无法识别，请刷新页面后重试。',
+    invalid_input: '提交内容不完整，请检查后重试。',
+    payload_too_large: '提交内容过多，请减少名单或文字后重试。',
+    room_code_unavailable: '暂时分不到新的房间号，请稍后再试。',
+    database_unavailable: '云端暂时无法保存，本次操作未完成，请稍后重试。',
+    not_found: '没有找到这个入口，请返回首页后重试。',
+    cloud_unavailable: '网络不通，暂时进不了房间，请检查网络后重试。',
+    cloud_request_failed: '云端没有正常回应，本次操作未完成，请稍后重试。',
+    BOT_DETECTED: '云端把这次访问当成了自动化工具，请直接用手机浏览器或微信打开链接再试。',
+  };
+  return messages[error?.message] ?? '网络连接失败或超时，本次操作未完成，请检查网络后重试。';
+}
+
+export function pickPlayerLevels(players, levels) {
+  return Object.fromEntries(players.map((player) => [player.id, levels[player.id] ?? 5]));
+}
+
 export function stableHash(value) {
   let hash = 2166136261;
   for (const character of String(value)) {

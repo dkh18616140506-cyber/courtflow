@@ -52,11 +52,11 @@ function assertNoSecrets(value) {
   assert.equal(serialized.includes('owner_token_hash'), false);
 }
 
-test('health 真正查询数据库并返回 1.0.0 云端状态', async () => {
+test('health 真正查询数据库并返回 1.0.1 云端状态', async () => {
   const { call } = setup();
   const response = await call('/health');
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ok: true, mode: 'cloud', version: '1.0.0', dbReady: true });
+  assert.deepEqual(await response.json(), { ok: true, mode: 'cloud', version: '1.0.1', dbReady: true });
 });
 
 test('建房生成 4 位码与一次性 ownerToken，公共读房不泄露机密', async () => {
@@ -92,6 +92,18 @@ test('房主配置、实力等级读写及匿名 403 保护', async () => {
   assert.equal(state.room.title, '更新后的周五局');
   assert.equal(state.room.courts, 3);
   assertNoSecrets(state);
+});
+
+test('保存等级遇到名单外球友返回明确错误码', async () => {
+  const { call } = setup();
+  const { code, token } = await createRoom(call);
+  const response = await call(`/rooms/${code}/levels`, {
+    method: 'PUT',
+    body: { levels: { p1: 5, deleted_player: 8 } },
+    token,
+  });
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { code: 'level_player_not_found' });
 });
 
 test('房主排程写入房间隔离的比赛 ID，公开战况包含积分榜和荣誉', async () => {

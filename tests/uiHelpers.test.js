@@ -11,8 +11,24 @@ import {
   parseRoomQuery,
   getSessionOptions,
   formatTextReport,
+  friendlyError,
+  pickPlayerLevels,
 } from '../src/ui/helpers.js';
 import { RULES } from '../src/core/scoring.js';
+
+test('平台拦截与后端错误码均转换为用户可理解的中文提示', () => {
+  assert.match(friendlyError(new Error('BOT_DETECTED')), /手机浏览器或微信/);
+  assert.match(friendlyError(new Error('level_player_not_found')), /已删除的球友/);
+  for (const code of ['database_unavailable', 'room_not_found', 'match_not_found', 'owner_required', 'payload_too_large', 'invalid_json', 'invalid_input', 'invalid_room_config', 'room_code_unavailable', 'version_conflict', 'invalid_levels', 'invalid_schedule_config', 'invalid_client', 'match_already_claimed', 'referee_required', 'invalid_score_request', 'invalid_score', 'mutation_conflict', 'invalid_undo_request', 'match_not_finished', 'invalid_room_code', 'not_found']) {
+    assert.doesNotMatch(friendlyError(new Error(code)), new RegExp(code));
+  }
+});
+
+test('建房前等级只保留当前名单内球友并补齐默认值', () => {
+  const currentPlayers = [{ id: 'p1' }, { id: 'p3' }];
+  assert.deepEqual(pickPlayerLevels(currentPlayers, { p1: 8, p2: 9, p3: 2 }), { p1: 8, p3: 2 });
+  assert.deepEqual(pickPlayerLevels([{ id: 'p4' }], { p2: 9 }), { p4: 5 });
+});
 
 test('姓名稳定哈希与头像纯色可复现且始终使用内置色板', () => {
   assert.equal(stableHash('林羽'), stableHash('林羽'));
