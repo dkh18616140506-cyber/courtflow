@@ -6,7 +6,7 @@ const CLIENT_ID = /^[A-Za-z0-9_-]{8,80}$/;
 const MUTATION_ID = /^[A-Za-z0-9_-]{8,100}$/;
 const MODES = new Set(['doubles', 'singles']);
 const PRESETS = new Set(['balance', 'rotation', 'random']);
-const VERSION = '1.0.1';
+const VERSION = '1.0.2';
 
 function json(data, status = 200) {
   return Response.json(data, { status });
@@ -429,6 +429,7 @@ export function createHandler({ db, BackendError }) {
     const current = await matchRowById(code, matchId);
     const owner = await isOwner(request, code);
     if (!owner && current.referee_client_id !== body.clientId) fail('referee_required', 403);
+    if (body.clientMutationId && current.last_mutation_id === body.clientMutationId) return json(await readState(code));
     if (current.status !== 'finished') fail('match_not_finished', 409);
     if (current.version !== body.expectedVersion) fail('version_conflict', 409);
     const updated = single(await db.from('matches').update({
@@ -437,7 +438,7 @@ export function createHandler({ db, BackendError }) {
       status: current.referee_client_id ? 'scoring' : 'pending',
       winner: null,
       version: current.version + 1,
-      last_mutation_id: null,
+      last_mutation_id: body.clientMutationId ?? null,
       updated_at: now(),
     }).eq('id', matchId).eq('room_code', code).eq('version', current.version).select('*').limit(1));
     if (!updated) fail('version_conflict', 409);

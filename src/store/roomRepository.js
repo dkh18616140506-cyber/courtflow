@@ -9,7 +9,21 @@ function isRetryableCloudError(error) {
     || error.status >= 500
     || [408, 425, 429].includes(error.status)
     || error.code === 'BOT_DETECTED'
+    || error.code === 'bad_response'
     || error.message === 'BOT_DETECTED';
+}
+
+export async function generateConfiguredSchedule(repository, code, { levels, targetGamesPerPlayer }, ownerToken) {
+  await repository.saveLevels(code, levels, ownerToken);
+  return repository.generateSchedule(code, { targetGamesPerPlayer }, ownerToken);
+}
+
+export async function rescheduleRoom(repository, code, options, ownerToken, pendingCount = 0) {
+  if (pendingCount > 0) return { notice: `还有 ${pendingCount} 笔比分待同步，补传完成后再换一批` };
+  const state = options.levels
+    ? await generateConfiguredSchedule(repository, code, options, ownerToken)
+    : await repository.generateSchedule(code, options, ownerToken);
+  return { state };
 }
 
 class MemoryStorage {
@@ -314,16 +328,17 @@ export class LocalFirstRoomRepository {
     return this.result(roomCode);
   }
 
-  undo(roomCode, matchId, { clientId, expectedVersion }, ownerToken) {
+  undo(roomCode, matchId, { clientId, expectedVersion, clientMutationId }, ownerToken) {
     const snapshot = this.snapshot(roomCode);
     const match = this.match(roomCode, matchId);
     if (snapshot.ownerToken !== ownerToken && match.refereeClientId !== clientId) throw new Error('referee_required');
+    if (clientMutationId && match.lastMutationId === clientMutationId) return this.result(roomCode);
     if (match.version !== expectedVersion || match.status !== 'finished') throw new Error('version_conflict');
     match.scoreA = 0;
     match.scoreB = 0;
     match.status = match.refereeClientId ? 'scoring' : 'pending';
     match.winner = null;
-    match.lastMutationId = null;
+    match.lastMutationId = clientMutationId ?? null;
     match.version += 1;
     match.updatedAt = new Date().toISOString();
     this.persist();
@@ -382,6 +397,7 @@ export class QoderSitesRoomRepository {
     this.pollIntervalMs = pollIntervalMs;
     this.pendingMutations = this.loadPendingMutations();
     this.flushing = new Map();
+    this.unreportedFlushes = new Map();
   }
 
   loadPendingMutations() {
@@ -394,7 +410,12 @@ export class QoderSitesRoomRepository {
   }
 
   persistPendingMutations() {
-    try { this.pendingStorage.setItem(PENDING_KEY, JSON.stringify(this.pendingMutations)); } catch { /* the active session keeps its queue in memory */ }
+    try {
+      this.pendingStorage.setItem(PENDING_KEY, JSON.stringify(this.pendingMutations));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   pendingFor(code) {
@@ -404,7 +425,7 @@ export class QoderSitesRoomRepository {
   setPending(code, mutations) {
     if (mutations.length) this.pendingMutations[code] = mutations;
     else delete this.pendingMutations[code];
-    this.persistPendingMutations();
+    return this.persistPendingMutations();
   }
 
   async request(path, { method = 'GET', body, ownerToken } = {}) {
@@ -421,10 +442,11 @@ export class QoderSitesRoomRepository {
         signal: controller.signal,
       });
       const data = await response.json().catch(() => null);
-      if (!response.ok || !data || typeof data !== 'object') {
+      if (!response.ok || !data || typeof data !== 'object' || Array.isArray(data)) {
         const errorCode = typeof data?.error === 'string' ? data.error : data?.error?.code ?? data?.code;
-        const error = new Error(errorCode ?? 'cloud_request_failed');
-        error.status = response.status;
+        const error = new Error(errorCode ?? (response.ok ? 'bad_response' : 'cloud_request_failed'));
+        error.status = response.ok ? 503 : response.status;
+        if (response.ok) error.code = 'bad_response';
         throw error;
       }
       return data;
@@ -502,7 +524,7 @@ export class QoderSitesRoomRepository {
 
   flushNotices(flushed, state, code) {
     const notices = [];
-    if (flushed.synced) notices.push(`${flushed.synced} 场比分已补传。`);
+    if (flushed.synced) notices.push(`${flushed.synced} 笔比分已补传。`);
     for (const conflict of flushed.conflicts) {
       const cloudMatch = state?.matches.find((match) => match.id === conflict.matchId);
       notices.push(cloudMatch
@@ -510,16 +532,23 @@ export class QoderSitesRoomRepository {
         : '一场本机比分没有上传，请刷新后核对。');
     }
     const pendingCount = this.pendingFor(code).length;
-    if (pendingCount) notices.push(`${pendingCount} 场比分待同步。`);
+    if (pendingCount) notices.push(`${pendingCount} 笔比分待同步。`);
     return notices;
   }
 
   getRoom(code) {
-    let flushed = { synced: 0, conflicts: [] };
+    let flushed = this.unreportedFlushes.get(code) ?? { synced: 0, conflicts: [] };
     return this.readCloudOrCache(code, async () => {
-      flushed = await this.flushPendingMutations(code);
-      const state = this.cacheCloudState(code, await this.request(`/rooms/${code}`));
-      const notices = this.flushNotices(flushed, state, code);
+      const current = await this.flushPendingMutations(code);
+      flushed = {
+        synced: flushed.synced + current.synced,
+        conflicts: [...flushed.conflicts, ...current.conflicts],
+      };
+      this.unreportedFlushes.set(code, flushed);
+      const cloudState = await this.request(`/rooms/${code}`);
+      const notices = this.flushNotices(flushed, cloudState, code);
+      const state = this.cacheCloudState(code, cloudState);
+      this.unreportedFlushes.delete(code);
       return { ...state, notice: notices.join(' ') || undefined };
     }, () => this.flushNotices(flushed, null, code));
   }
@@ -566,8 +595,9 @@ export class QoderSitesRoomRepository {
 
   enqueueMutation(code, matchId, action, body, ownerToken, localResult) {
     const mutations = [...this.pendingFor(code), { matchId, action, body, ownerToken }];
-    this.setPending(code, mutations);
-    const notice = `${mutations.length} 场比分待同步，恢复网络后自动补传。`;
+    const persisted = this.setPending(code, mutations);
+    const warning = persisted ? '' : ' 手机存储空间不足，待同步比分刷新页面后会丢失，请不要刷新，联网后会自动补传。';
+    const notice = `${mutations.length} 笔比分待同步，恢复网络后自动补传。${warning}`;
     return {
       ...localResult,
       mode: 'cloud',
@@ -607,6 +637,7 @@ export class QoderSitesRoomRepository {
       while (true) {
         const mutation = this.pendingFor(code)[0];
         if (!mutation) break;
+        let conflicted = false;
         try {
           await this.request(`/rooms/${code}/matches/${mutation.matchId}/${mutation.action}`, {
             method: 'POST',
@@ -617,11 +648,15 @@ export class QoderSitesRoomRepository {
         } catch (error) {
           if (isRetryableCloudError(error)) break;
           conflicts.push(mutation);
+          conflicted = true;
         }
         const mutations = this.pendingFor(code);
         const index = mutations.findIndex((item) => item === mutation
           || (mutation.body.clientMutationId && item.body.clientMutationId === mutation.body.clientMutationId));
-        if (index !== -1) this.setPending(code, [...mutations.slice(0, index), ...mutations.slice(index + 1)]);
+        if (index !== -1) {
+          this.setPending(code, mutations.filter((item, itemIndex) => itemIndex !== index
+            && (!conflicted || itemIndex < index || item.matchId !== mutation.matchId)));
+        }
       }
       return { synced, conflicts };
     }).finally(() => this.flushing.delete(code));

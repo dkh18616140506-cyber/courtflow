@@ -52,11 +52,11 @@ function assertNoSecrets(value) {
   assert.equal(serialized.includes('owner_token_hash'), false);
 }
 
-test('health 真正查询数据库并返回 1.0.1 云端状态', async () => {
+test('health 真正查询数据库并返回 1.0.2 云端状态', async () => {
   const { call } = setup();
   const response = await call('/health');
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ok: true, mode: 'cloud', version: '1.0.1', dbReady: true });
+  assert.deepEqual(await response.json(), { ok: true, mode: 'cloud', version: '1.0.2', dbReady: true });
 });
 
 test('建房生成 4 位码与一次性 ownerToken，公共读房不泄露机密', async () => {
@@ -165,7 +165,7 @@ test('交分校验合法比分、版本冲突与 clientMutationId 幂等', async
   assertNoSecrets(first);
 });
 
-test('非执裁者交分 403，合法撤销恢复未赛且递增版本', async () => {
+test('非执裁者交分 403，撤销恢复未赛且重复操作编号幂等', async () => {
   const { call } = setup();
   const { code, state } = await createScheduledRoom(call);
   const matchId = state.matches[0].id;
@@ -175,10 +175,8 @@ test('非执裁者交分 403，合法撤销恢复未赛且递增版本', async (
   assert.equal(forbidden.status, 403);
   const scored = await call(`/rooms/${code}/matches/${matchId}/score`, { method: 'POST', body: scoreBody });
   assert.equal(scored.status, 200);
-  const undone = await call(`/rooms/${code}/matches/${matchId}/undo`, {
-    method: 'POST',
-    body: { clientId: 'client-aaaa', expectedVersion: 3 },
-  });
+  const undoBody = { clientId: 'client-aaaa', expectedVersion: 3, clientMutationId: 'mutation-undo001' };
+  const undone = await call(`/rooms/${code}/matches/${matchId}/undo`, { method: 'POST', body: undoBody });
   assert.equal(undone.status, 200);
   const match = (await undone.json()).matches.find((item) => item.id === matchId);
   assert.equal(match.scoreA, 0);
@@ -186,6 +184,10 @@ test('非执裁者交分 403，合法撤销恢复未赛且递增版本', async (
   assert.equal(match.winner, null);
   assert.equal(match.status, 'scoring');
   assert.equal(match.version, 4);
+  assert.equal(match.lastMutationId, undoBody.clientMutationId);
+  const replayed = await call(`/rooms/${code}/matches/${matchId}/undo`, { method: 'POST', body: undoBody });
+  assert.equal(replayed.status, 200);
+  assert.equal((await replayed.json()).matches.find((item) => item.id === matchId).version, 4);
 });
 
 test('核心计分函数在浏览器源码与 Function 镜像中完全一致', () => {

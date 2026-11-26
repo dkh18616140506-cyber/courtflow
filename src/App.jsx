@@ -7,6 +7,8 @@ import {
   QoderSitesRoomRepository,
   createShareUrl,
   readShareFromHash,
+  generateConfiguredSchedule,
+  rescheduleRoom,
 } from './store/roomRepository.js';
 import Avatar from './ui/Avatar.jsx';
 import ScoringModal from './ui/ScoringModal.jsx';
@@ -148,6 +150,7 @@ export default function App() {
   const [pageVisible, setPageVisible] = useState(!document.hidden);
   const [syncing, setSyncing] = useState(false);
   const [cloudCreateDraft, setCloudCreateDraft] = useState(null);
+  const [scheduleRetry, setScheduleRetry] = useState(null);
   const fileInputRef = useRef(null);
   const signupInputRef = useRef(null);
   const bootstrapRef = useRef(false);
@@ -301,7 +304,9 @@ export default function App() {
     setBusy(true);
     setNotice('');
     setCloudCreateDraft(null);
+    setScheduleRetry(null);
     const repository = kind === 'cloud' ? cloudRepository : localRepository;
+    const targetGamesPerPlayer = sessionTarget;
     let created;
     try {
       created = await repository.createRoom(draft.config);
@@ -320,10 +325,10 @@ export default function App() {
     window.scrollTo(0, 0);
     if (kind === 'cloud') window.history.replaceState({}, '', `${location.pathname}?room=${code}`);
     try {
-      await repository.saveLevels(code, draft.levels, token);
-      const scheduled = await repository.generateSchedule(code, { targetGamesPerPlayer: sessionTarget }, token);
+      const scheduled = await generateConfiguredSchedule(repository, code, { levels: draft.levels, targetGamesPerPlayer }, token);
       applyState(scheduled, kind);
     } catch (error) {
+      setScheduleRetry({ roomCode: code, levels: draft.levels, targetGamesPerPlayer });
       setNotice(`房间已建好，但准备对阵未完成：${friendlyError(error)} 可点击“立即生成对阵”重试。`);
     } finally { setBusy(false); }
   }
@@ -355,11 +360,21 @@ export default function App() {
     if (!ownerToken || busy) return;
     if (roomState.matches.some((match) => match.status === 'finished')
       && !window.confirm('重排会清空当前比分与裁判锁，确定换一批新对阵吗？')) return;
+    const retry = roomState.matches.length === 0 && scheduleRetry?.roomCode === roomCode ? scheduleRetry : null;
     setBusy(true);
     try {
       const repository = isCloud ? cloudRepository : localRepository;
-      const next = await repository.generateSchedule(roomCode, { preset: nextPreset, seed: Date.now() }, ownerToken);
-      applyState(next);
+      const pendingCount = isCloud ? cloudRepository.pendingFor(roomCode).length : 0;
+      const result = await rescheduleRoom(
+        repository,
+        roomCode,
+        retry ?? { preset: nextPreset, seed: Date.now() },
+        ownerToken,
+        pendingCount,
+      );
+      if (result.notice) { setNotice(result.notice); return; }
+      applyState(result.state);
+      if (retry) setScheduleRetry(null);
     } catch (error) { setNotice(friendlyError(error)); }
     finally { setBusy(false); }
   }
@@ -524,7 +539,7 @@ export default function App() {
           <button className="room-code" type="button" onClick={() => copyText(`${location.origin}${location.pathname}?room=${roomCode}`, '邀请链接已复制')} disabled={readOnly || roomState.mode !== 'cloud'}><span>房间号</span><strong>{roomCode}</strong><small>{roomState.mode === 'cloud' && !readOnly ? '点击复制邀请链接' : '本机专属'}</small></button>
         </section>
         {readOnly && <button className="button primary full-width" type="button" onClick={saveSharedToLocal}>存为本地球局继续打</button>}
-        {roomState.mode === 'cloud' && !readOnly && <div className="room-actions"><button className="button small secondary" type="button" onClick={() => copyText(`${location.origin}${location.pathname}?room=${roomCode}`, '邀请链接已复制')}>复制邀请链接</button><button className="button small ghost" type="button" onClick={() => { setJoinCode(roomCode); setView('home'); }}>球友自助报名入口</button><span className="sync-dot">{roomState.pendingCount ? `${roomState.pendingCount} 场比分待同步` : syncing ? '同步中' : roomState.offline ? '离线，最近同步内容' : '已同步'}</span></div>}
+        {roomState.mode === 'cloud' && !readOnly && <div className="room-actions"><button className="button small secondary" type="button" onClick={() => copyText(`${location.origin}${location.pathname}?room=${roomCode}`, '邀请链接已复制')}>复制邀请链接</button><button className="button small ghost" type="button" onClick={() => { setJoinCode(roomCode); setView('home'); }}>球友自助报名入口</button><span className="sync-dot">{roomState.pendingCount ? `${roomState.pendingCount} 笔比分待同步` : syncing ? '同步中' : roomState.offline ? '离线，最近同步内容' : '已同步'}</span></div>}
         <FairnessMeter fairness={room.fairness} />
         {ownerToken && !readOnly && <section className="card schedule-controls"><div className="section-heading"><h2>排程策略</h2><button className="button small secondary" type="button" disabled={busy} onClick={() => reschedule()}>换一批</button></div><div className="segmented three">{[['rotation', '轮换优先'], ['balance', '势均力敌'], ['random', '随机大乱斗']].map(([value, label]) => <button type="button" key={value} className={room.preset === value ? 'active' : ''} onClick={() => reschedule(value)}>{label}</button>)}</div></section>}
         <div className="filter-row">{[['all', '全部'], ['pending', '待开始'], ['scoring', '进行中'], ['finished', '已完赛']].map(([value, label]) => <button type="button" key={value} className={filter === value ? 'active' : ''} onClick={() => setFilter(value)}>{label}</button>)}</div>
@@ -581,12 +596,12 @@ export default function App() {
           {recent.length === 0 ? <p className="empty-copy">还没有历史球局，先去体验一场示例局吧。</p> : <div className="recent-list">{recent.map((entry) => <button type="button" key={entry.roomCode} className={entry.roomCode === roomCode ? 'active' : ''} onClick={() => openRecent(entry)}><span className="recent-icon">{entry.roomCode === '0008' ? '示' : entry.channel === 'cloud' ? '云' : '本'}</span><span><strong>{entry.title}</strong><small>#{entry.roomCode} · {entry.finished}/{entry.matches} 场完赛</small></span><i>›</i></button>)}</div>}
         </section>
         {roomState && <section className="card transfer-card"><span className="eyebrow">BACKUP & SHARE</span><h2>当前球局：{roomState.room.title}</h2><p>分享链接只含公开战况；JSON 快照可用于换机继续。</p><div className="stack-actions"><button className="button secondary" type="button" onClick={shareSnapshot}>复制只读战况分享链接</button><button className="button secondary" type="button" onClick={exportSnapshot}>导出球局 JSON 快照</button><button className="button ghost" type="button" onClick={() => fileInputRef.current?.click()}>导入球局 JSON 快照</button></div><input ref={fileInputRef} className="visually-hidden" type="file" accept="application/json,.json" onChange={(event) => { importSnapshot(event.target.files?.[0]); event.target.value = ''; }} /></section>}
-        <section className="card about-card"><span className="eyebrow">ABOUT COURTFLOW</span><h2>关于与开发留痕</h2><div className="version-line"><strong>羽球局主 · CourtFlow</strong><span>v1.0.1</span></div><p>面向高校羽毛球社团的 Web 原生公平排阵、大字执裁与赛后战报工具。</p><dl><div><dt>架构模式</dt><dd>Qoder Sites 全栈同步 + 弱网比分排队补传</dd></div><div><dt>排程算法</dt><dd>圆周搭档覆盖 + Mulberry32 可复现模拟退火</dd></div><div><dt>自检摘要</dt><dd>核心、后端、仓储与界面工具测试全绿</dd></div><div><dt>隐私边界</dt><dd>隐藏等级仅房主可读，分享不含机密字段</dd></div></dl></section>
+        <section className="card about-card"><span className="eyebrow">ABOUT COURTFLOW</span><h2>关于与开发留痕</h2><div className="version-line"><strong>羽球局主 · CourtFlow</strong><span>v1.0.2</span></div><p>面向高校羽毛球社团的 Web 原生公平排阵、大字执裁与赛后战报工具。</p><dl><div><dt>架构模式</dt><dd>Qoder Sites 全栈同步 + 弱网比分排队补传</dd></div><div><dt>排程算法</dt><dd>圆周搭档覆盖 + Mulberry32 可复现模拟退火</dd></div><div><dt>自检摘要</dt><dd>核心、后端、仓储与界面工具测试全绿</dd></div><div><dt>隐私边界</dt><dd>隐藏等级仅房主可读，分享不含机密字段</dd></div></dl></section>
       </>
     );
   }
 
-  const statusLabel = readOnly ? '只读战况' : isCloud ? roomState?.pendingCount ? `${roomState.pendingCount} 场比分待同步` : roomState?.offline ? '离线，最近同步内容' : `云端房 #${roomCode}${syncing ? ' 同步中' : ''}` : roomCode === '0008' ? '示例演示' : roomCode ? `本地球局 #${roomCode}` : '本机就绪';
+  const statusLabel = readOnly ? '只读战况' : isCloud ? roomState?.pendingCount ? `${roomState.pendingCount} 笔比分待同步` : roomState?.offline ? '离线，最近同步内容' : `云端房 #${roomCode}${syncing ? ' 同步中' : ''}` : roomCode === '0008' ? '示例演示' : roomCode ? `本地球局 #${roomCode}` : '本机就绪';
   const visibleNotice = [...new Set([notice, syncNotice].filter(Boolean))].join(' ');
 
   return (

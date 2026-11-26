@@ -7,6 +7,8 @@ import {
   decodeShareSnapshot,
   createShareUrl,
   readShareFromHash,
+  generateConfiguredSchedule,
+  rescheduleRoom,
 } from '../src/store/roomRepository.js';
 
 class TestStorage {
@@ -53,6 +55,28 @@ test('localStorage 容量异常不中断当前会话并给出备份提示', () =
   assert.equal(repository.getRoom(created.roomCode).room.title, '高校羽毛球局');
 });
 
+test('待同步队列写入失败时保留内存队列并显示存储不足警告', async () => {
+  const storage = new TestStorage();
+  const { repository: fallback, roomCode, ownerToken } = localSetup(storage);
+  const matchId = fallback.getRoom(roomCode).matches[0].id;
+  const repository = new QoderSitesRoomRepository({
+    fetchImpl: async () => { throw new TypeError('network offline'); },
+    fallback,
+  });
+  const setItem = storage.setItem.bind(storage);
+  storage.setItem = (key, value) => {
+    if (key === 'courtflow:v1:pendingMutations') throw new Error('QuotaExceededError');
+    setItem(key, value);
+  };
+  const result = await repository.submitScore(roomCode, matchId, {
+    clientId: 'client-local', expectedVersion: 1, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-storage1',
+  }, ownerToken);
+  assert.equal(result.pendingCount, 1);
+  assert.equal(repository.pendingFor(roomCode).length, 1);
+  assert.equal(repository.persistPendingMutations(), false);
+  assert.match(result.notice, /手机存储空间不足，待同步比分刷新页面后会丢失，请不要刷新，联网后会自动补传。/);
+});
+
 test('JSON 快照完整导出导入，可继续本机排程与执裁', () => {
   const { repository, roomCode } = localSetup();
   const exported = repository.exportSnapshot(roomCode);
@@ -66,6 +90,24 @@ test('JSON 快照完整导出导入，可继续本机排程与执裁', () => {
     clientId: 'client-local', expectedVersion: 2, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-local1',
   }, imported.ownerToken);
   assert.equal(scored.matches[0].status, 'finished');
+});
+
+test('本机撤销重复提交同一操作编号直接成功且版本不变', () => {
+  const { repository, roomCode, ownerToken } = localSetup();
+  const matchId = repository.getRoom(roomCode).matches[0].id;
+  repository.submitScore(roomCode, matchId, {
+    clientId: 'client-local', expectedVersion: 1, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-local-finish1',
+  }, ownerToken);
+  const body = { clientId: 'client-local', expectedVersion: 2, clientMutationId: 'mutation-local-undo1' };
+  const undone = repository.undo(roomCode, matchId, body, ownerToken);
+  const undoneMatch = undone.matches.find((match) => match.id === matchId);
+  assert.equal(undoneMatch.version, 3);
+  assert.equal(undoneMatch.lastMutationId, body.clientMutationId);
+  const replayed = repository.undo(roomCode, matchId, body, ownerToken);
+  const replayedMatch = replayed.matches.find((match) => match.id === matchId);
+  assert.equal(replayedMatch.version, 3);
+  assert.equal(replayedMatch.scoreA, 0);
+  assert.equal(replayedMatch.scoreB, 0);
 });
 
 test('URL Hash 分享采用压缩编码且往返一致，不包含 levels 或房主令牌', async () => {
@@ -206,7 +248,7 @@ test('计分断网进入持久化队列，下轮先补传再读房且比分一�
   const pending = await repository.submitScore(roomCode, matchId, body, ownerToken);
   assert.equal(pending.matches[0].scoreA, 15);
   assert.equal(pending.pendingCount, 1);
-  assert.match(pending.notice, /1 场比分待同步/);
+  assert.match(pending.notice, /1 笔比分待同步/);
   const restored = new QoderSitesRoomRepository({ fetchImpl, fallback });
   assert.equal(restored.pendingFor(roomCode).length, 1);
   assert.equal(restored.pendingFor(roomCode)[0].body.clientMutationId, body.clientMutationId);
@@ -215,7 +257,7 @@ test('计分断网进入持久化队列，下轮先补传再读房且比分一�
   assert.equal(synced.pendingCount, 0);
   assert.equal(synced.matches[0].scoreA, 15);
   assert.equal(synced.matches[0].scoreB, 13);
-  assert.match(synced.notice, /1 场比分已补传/);
+  assert.match(synced.notice, /1 笔比分已补传/);
   assert.equal(restored.pendingFor(roomCode).length, 0);
   assert.ok(requests.indexOf('score') < requests.lastIndexOf('get'));
 });
@@ -327,8 +369,32 @@ test('记分与补传遇到 429、408、403 BOT_DETECTED 保留队列，恢复�
     assert.equal(synced.matches[0].scoreA, 15, testCase.label);
     assert.equal(synced.matches[0].scoreB, 13, testCase.label);
     assert.equal(cloudState.matches[0].scoreA, 15, testCase.label);
-    assert.match(synced.notice, /1 场比分已补传/, testCase.label);
+    assert.match(synced.notice, /1 笔比分已补传/, testCase.label);
   }
+});
+
+test('补传收到 200 网页响应时保留队列且不误报冲突', async () => {
+  const { repository: fallback, roomCode, ownerToken } = localSetup();
+  const cloudState = structuredClone(fallback.getRoom(roomCode));
+  const matchId = cloudState.matches[0].id;
+  const repository = new QoderSitesRoomRepository({
+    fetchImpl: async (url) => {
+      if (url.endsWith('/score')) return new Response('<html>公共 Wi-Fi 登录页</html>', { status: 200 });
+      return Response.json(cloudState);
+    },
+    fallback,
+  });
+  await repository.joinRoom(roomCode);
+  await repository.submitScore(roomCode, matchId, {
+    clientId: 'client-local', expectedVersion: 1, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-html1',
+  }, ownerToken);
+  const queued = structuredClone(repository.pendingFor(roomCode));
+  assert.equal(queued.length, 1);
+  const result = await repository.getRoom(roomCode);
+  assert.deepEqual(repository.pendingFor(roomCode), queued);
+  assert.equal(result.pendingCount, 1);
+  assert.equal(result.matches[0].scoreA, 15);
+  assert.doesNotMatch(result.notice ?? '', /没有上传/);
 });
 
 test('补传 409 后出队，展示云端与本机比分供核对', async () => {
@@ -355,6 +421,113 @@ test('补传 409 后出队，展示云端与本机比分供核对', async () => 
   assert.match(result.notice, /云端已是 0:0，你本机记的 15:13 没有上传，请核对/);
 });
 
+test('记分冲突后同场撤销一并出队，云端比分不被清零且只提示一次', async () => {
+  const { repository: fallback, roomCode, ownerToken } = localSetup();
+  const cloudState = structuredClone(fallback.getRoom(roomCode));
+  const matchId = cloudState.matches[0].id;
+  Object.assign(cloudState.matches[0], { scoreA: 17, scoreB: 15, status: 'finished', winner: 'A', version: 2 });
+  let online = true;
+  let undoRequests = 0;
+  const repository = new QoderSitesRoomRepository({
+    fetchImpl: async (url) => {
+      if (!online) throw new TypeError('network offline');
+      if (url.endsWith('/score')) return Response.json({ error: 'version_conflict' }, { status: 409 });
+      if (url.endsWith('/undo')) {
+        undoRequests += 1;
+        Object.assign(cloudState.matches[0], { scoreA: 0, scoreB: 0, winner: null, status: 'pending' });
+      }
+      return Response.json(cloudState);
+    },
+    fallback,
+  });
+  await repository.joinRoom(roomCode);
+  online = false;
+  const pending = await repository.submitScore(roomCode, matchId, {
+    clientId: 'client-local', expectedVersion: 2, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-cascade-score1',
+  }, ownerToken);
+  await repository.undo(roomCode, matchId, {
+    clientId: 'client-local', expectedVersion: pending.matches[0].version, clientMutationId: 'mutation-cascade-undo1',
+  }, ownerToken);
+  assert.equal(repository.pendingFor(roomCode).length, 2);
+  online = true;
+  const result = await repository.getRoom(roomCode);
+  assert.equal(repository.pendingFor(roomCode).length, 0);
+  assert.equal(undoRequests, 0);
+  assert.equal(cloudState.matches[0].scoreA, 17);
+  assert.equal(cloudState.matches[0].scoreB, 15);
+  assert.equal(result.matches[0].scoreA, 17);
+  assert.equal((result.notice.match(/没有上传/g) ?? []).length, 1);
+});
+
+test('同场出现新待同步操作时冲突提示仍使用云端原始比分', async () => {
+  const { repository: fallback, roomCode, ownerToken } = localSetup();
+  const cloudState = structuredClone(fallback.getRoom(roomCode));
+  const matchId = cloudState.matches[0].id;
+  Object.assign(cloudState.matches[0], { scoreA: 17, scoreB: 15, status: 'finished', winner: 'A', version: 2 });
+  let online = true;
+  let injectPending = false;
+  const repository = new QoderSitesRoomRepository({
+    fetchImpl: async (url, options = {}) => {
+      if (!online) throw new TypeError('network offline');
+      if (url.endsWith('/score')) return Response.json({ error: 'version_conflict' }, { status: 409 });
+      if (options.method === 'GET' && injectPending) {
+        injectPending = false;
+        repository.offlineMutation(roomCode, matchId, 'score', {
+          clientId: 'client-local', expectedVersion: 3, scoreA: 16, scoreB: 14, clientMutationId: 'mutation-raw-pending1',
+        }, ownerToken);
+      }
+      return Response.json(cloudState);
+    },
+    fallback,
+  });
+  await repository.joinRoom(roomCode);
+  online = false;
+  await repository.submitScore(roomCode, matchId, {
+    clientId: 'client-local', expectedVersion: 2, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-raw-conflict1',
+  }, ownerToken);
+  online = true;
+  injectPending = true;
+  const result = await repository.getRoom(roomCode);
+  assert.equal(result.pendingCount, 1);
+  assert.equal(result.matches[0].scoreA, 16);
+  assert.match(result.notice, /云端已是 17:15，你本机记的 15:13 没有上传/);
+  assert.doesNotMatch(result.notice, /云端已是 16:14/);
+});
+
+test('冲突出队后读房失败，下一次读房仍展示原冲突提示', async () => {
+  const { repository: fallback, roomCode, ownerToken } = localSetup();
+  const cloudState = structuredClone(fallback.getRoom(roomCode));
+  const matchId = cloudState.matches[0].id;
+  Object.assign(cloudState.matches[0], { scoreA: 17, scoreB: 15, status: 'finished', winner: 'A', version: 2 });
+  let online = true;
+  let failedReads = 0;
+  const repository = new QoderSitesRoomRepository({
+    fetchImpl: async (url, options = {}) => {
+      if (!online) throw new TypeError('network offline');
+      if (url.endsWith('/score')) return Response.json({ error: 'version_conflict' }, { status: 409 });
+      if (options.method === 'GET' && failedReads > 0) {
+        failedReads -= 1;
+        throw new TypeError('read failed');
+      }
+      return Response.json(cloudState);
+    },
+    fallback,
+  });
+  await repository.joinRoom(roomCode);
+  online = false;
+  await repository.submitScore(roomCode, matchId, {
+    clientId: 'client-local', expectedVersion: 2, scoreA: 15, scoreB: 13, clientMutationId: 'mutation-deferred1',
+  }, ownerToken);
+  online = true;
+  failedReads = 1;
+  const offline = await repository.getRoom(roomCode);
+  assert.equal(offline.offline, true);
+  assert.match(offline.notice, /没有上传/);
+  const restored = await repository.getRoom(roomCode);
+  assert.equal(restored.offline, false);
+  assert.match(restored.notice, /云端已是 17:15，你本机记的 15:13 没有上传/);
+});
+
 test('待同步队列未清空时，云端旧数据不覆盖本机比分', async () => {
   const { repository: fallback, roomCode, ownerToken } = localSetup();
   const cloudState = structuredClone(fallback.getRoom(roomCode));
@@ -378,7 +551,46 @@ test('待同步队列未清空时，云端旧数据不覆盖本机比分', async
   assert.equal(result.pendingCount, 1);
   assert.equal(result.matches[0].scoreA, 15);
   assert.equal(result.matches[0].scoreB, 13);
-  assert.match(result.notice, /1 场比分待同步/);
+  assert.match(result.notice, /1 笔比分待同步/);
+});
+
+test('建房保存等级失败后，立即生成会重存等级并沿用原场次目标', async () => {
+  const calls = [];
+  let saveFailures = 1;
+  const repository = {
+    async saveLevels(code, levels, token) {
+      calls.push(['save', code, levels, token]);
+      if (saveFailures > 0) {
+        saveFailures -= 1;
+        throw new Error('level save failed');
+      }
+    },
+    async generateSchedule(code, options, token) {
+      calls.push(['generate', code, options, token]);
+      return { roomCode: code, matches: [{ id: 'generated' }] };
+    },
+  };
+  const retry = { levels: { p1: 8, p2: 3 }, targetGamesPerPlayer: 4 };
+  await assert.rejects(generateConfiguredSchedule(repository, '1234', retry, 'owner-token'), /level save failed/);
+  assert.equal(calls.filter(([action]) => action === 'generate').length, 0);
+  const result = await rescheduleRoom(repository, '1234', retry, 'owner-token');
+  assert.equal(result.state.matches[0].id, 'generated');
+  assert.deepEqual(calls, [
+    ['save', '1234', retry.levels, 'owner-token'],
+    ['save', '1234', retry.levels, 'owner-token'],
+    ['generate', '1234', { targetGamesPerPlayer: 4 }, 'owner-token'],
+  ]);
+});
+
+test('有待同步操作时换一批不发请求并提示待同步笔数', async () => {
+  let requests = 0;
+  const repository = {
+    async generateSchedule() { requests += 1; return {}; },
+  };
+  const result = await rescheduleRoom(repository, '1234', { preset: 'random' }, 'owner-token', 2);
+  assert.equal(requests, 0);
+  assert.equal(result.notice, '还有 2 笔比分待同步，补传完成后再换一批');
+  assert.equal(result.state, undefined);
 });
 
 test('云端非计分写操作失败时本机缓存逐字段不变', async () => {
