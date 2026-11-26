@@ -1,0 +1,27 @@
+## 部署完成
+
+**新网址：** https://courtflow-c9b2fz63e3p.qoder.zone
+
+1. **全量自检通过**：60/60 项单测通过，生产构建成功，12 项项目体检全部通过。
+2. **新站点创建成功**：已在当前账号下创建“羽球局主 CourtFlow”，站点描述文件已切换到新项目。
+   - `siteId`: `01a21837-7a55-7999-b1ca-0ac92ee119c0`
+   - `projectId`: `01a21837-7a54-7a56-818a-188bb5c2ded5`
+3. **后端开通成功**：数据库与函数均为 `ready`，访问模型为 `function_backend`。平台能力列表还自动包含 `storage`，未对其做任何改动。
+4. **数据库迁移成功**：`rooms`、`room_secrets`、`matches` 三张表均已确认存在，没有匿名公开读写策略。
+5. **完整草稿准备成功**：已包含 `functions`、数据库读写依赖和 SPA 配置，产物验证通过，描述文件状态为 `written`。
+6. **发布成功**：发布操作 `succeeded`、`committed: true`，最终状态为 `published: true`。
+7. **公开访问设置成功**：再次查询确认访问模式为 `public`。
+8. **线上核验通过**：
+   - 健康接口 HTTP 200，原文：
+     ```json
+     {"ok":true,"mode":"cloud","version":"1.0.1","dbReady":true}
+     ```
+   - 首页 HTTP **200**。
+9. **部署证据已写入**：`evidence/step06_deploy_result.json`，完成时间为 `2026-11-26T14:44:09.411Z`；各步骤输入输出也已保存为 `evidence/step06_*.json`。
+10. **提交完成**：
+    - 提交：`f2403c4 chore: v1.0.1 部署到新 Qoder Sites 站点`
+    - 仅包含指定的 `step05*`、`step05b*`、`step06*` 和站点描述文件。
+    - 未跟踪的 `evidence/step07_v1.0.2_hotfix_prompt.md` 未纳入提交。
+    - **未执行 `git push`。**
+
+**遇到的问题：**平台期间多次临时返回 `sites_unavailable` / `sites_request_failed`，均沿用原操作标识恢复成功；迁移后目录一度为 `stale`，刷新后完成核验；首页首次本机请求遇到 TLS 连接错误，重试后确认 HTTP 200。**未删除或释放任何资源，也未写入业务数据。**

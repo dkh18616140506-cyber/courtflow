@@ -1,0 +1,2 @@
+已先单独提交历史证据，提交号为 `ed3f40f`。改动前 `npm run check` 基线全绿（68 条测试通过）；代码定位完成后将继续实现 v1.0.3、补测试并按要求最终提交。
+inference.remoteChat.stream failed (403): {"pricingUrl":"https://qoder.com.cn/pricing?client=qoder"}
