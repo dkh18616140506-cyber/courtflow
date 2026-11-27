@@ -26,6 +26,7 @@
 | `tests/` | 80 项单元与回归测试（`node:test`），`tests/helpers/mockDb.js` 在本地模拟数据库 |
 | `scripts/verify-project.mjs` | 项目体检：版本号一致、构建产物用相对路径、无外链字体、隐私扫描等 12 项 |
 | `evidence/` | 开发记录：各阶段给 Qoder 的指令、Qoder 运行日志、Qoder Sites 部署记录 |
+| `acceptance/` | 两套真浏览器验收脚本：`线上冒烟测试.mjs`（建房请求有没有发出、提示在不在屏幕内、底部按钮有没有被平台角标挡住）和 `演示流程测试.mjs`（按评委 5 步演示走一遍，并检查四种宽度的布局）。只用于验收，不属于产品代码，由 Claude 编写 |
 | `SPEC.md`、`ACCEPTANCE.md`、`ARCHITECTURE_CONTRACT.md` | 需求规格、验收标准、架构约定 |
 | `验收记录.md` | v1.0.0 的验收记录 |
 
@@ -41,6 +42,15 @@ npm run check    # 测试 + 构建 + 项目体检
 ```
 
 `functions/index.ts` 引用的 `_qoder/backend.mjs` 由 Qoder Sites 部署时生成，不在仓库里；本地测试用模拟数据库代替。
+
+真浏览器验收（需要本机装有 Chrome）：
+
+```bash
+node acceptance/演示流程测试.mjs --origin https://courtflow-c9b2fz63e3p.qoder.zone
+node acceptance/线上冒烟测试.mjs --origin https://courtflow-c9b2fz63e3p.qoder.zone
+```
+
+Qoder Sites 的网关会拦截自动化浏览器调用后端，所以冒烟测试里“云端建房成功”“球友入房成功”两项会显示“以真人手机实测为准”，这是平台限制，不是失败。
 
 ## 开发记录
 
